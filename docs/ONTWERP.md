@@ -1,5 +1,9 @@
 # Ontwerp: AI-agent met eigen identiteit en gedelegeerd mandaat
 
+> Dit ontwerp beschrijft de oorspronkelijke versie. De huidige API, configuratie en opdrachten
+> gebruiken Engelse namen. Zie de [Nederlandse handleiding](../README.nl.md) en de
+> [actuele tests per risico](DREIGINGSMODEL.md).
+
 Status: vastgesteld 17-10-2026 (versie 4, na vijf reviewrondes); bijgewerkt 18-10-2026 naar de
 gebouwde stand (versie 5). Repo: `agent-delegation`.
 Titel README en LinkedIn: "Identity voor AI-agents: gedelegeerde toegang, intrekking en audit".

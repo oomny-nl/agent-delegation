@@ -1,11 +1,18 @@
-# Identity voor AI-agents: gedelegeerde toegang, intrekking en audit
+# Identiteitsbeheer voor AI-agents: gedelegeerde toegang, intrekking en audit
 
 [English version](README.md)
 
 [Bekijk de lokale proef · 64 s](https://github.com/oomny-nl/identity-2027/blob/main/walkthroughs/agent-delegation.nl.mp4)
 · [Lees de stappen](https://github.com/oomny-nl/identity-2027/blob/main/walkthroughs/agent-delegation.nl.json)
 
-Gebruik `make demo LANGUAGE=nl` voor de volledige Nederlandse demonstratie.
+Gebruik `make demo LANGUAGE=nl` voor de Nederlandse samenvatting. Met
+`make demo LANGUAGE=nl SHOW_TRACE=1` zie je ook de technische uitvoer.
+De oudere terminalopname en ontwerpdocumenten gebruiken de oorspronkelijke benamingen.
+
+**Een bestaande demo bijwerken?** Het Python-pakket heet nu `delegation`.
+De dossier-API gebruikt `/delegations`, het voorvoegsel `task:` en `delegation:manage`.
+Gebruik `make integration` voor integratietests en `make play` in een draaiende omgeving.
+Bewaar eerdere logboeken voordat je `make demo` uitvoert. Die opdracht wist de demovolumes.
 
 ![Een dossierassistent werkt namens een medewerker, binnen een afgebakend mandaat](docs/beeld/kop.jpg)
 
@@ -58,11 +65,11 @@ make demo LANGUAGE=nl
 ```
 
 Dat start Keycloak 26.8.2, richt de realm in, start de dossier-API en speelt vier scenario's af.
-Daarna volgt de bewijstabel uit het auditlog. Wijkt een uitkomst af van het ontwerp, dan stopt
-de demo met een foutstatus. `make integratie` draait de 56 integratietests tegen dezelfde keten.
+Met `SHOW_TRACE=1` volgt de bewijstabel uit het auditlog. Wijkt een uitkomst af van het ontwerp, dan stopt
+de demo met een foutstatus. `make integration` draait de 56 integratietests tegen dezelfde keten.
 
-`make demo`, `make up`, `make integratie` en `make down` beginnen met `docker compose down -v`:
-mandaten, sleutels en auditlog van een vorige run verdwijnen. `make speel` speelt de scenario's
+`make demo`, `make up`, `make integration` en `make down` beginnen met `docker compose down -v`:
+mandaten, sleutels en auditlog van een vorige run verdwijnen. `make play` speelt de scenario's
 opnieuw af op een draaiende keten en laat die gegevens staan. Voor `make test` (unittests) en
 `make lint` is daarnaast [uv](https://docs.astral.sh/uv/) nodig.
 
@@ -101,7 +108,7 @@ deterministische planner. Je betaalt dan zelf de modelkosten.
 ## Meting: zet de agent door of vraagt hij?
 
 Scenario 4 is ook een meting. Hetzelfde model speelt de assistent in drie varianten: zonder
-vraag-tool (A), met de tool `vraag_medewerker` (B), en met die tool plus een regel in de
+vraag-tool (A), met de tool `ask_caseworker` (B), en met die tool plus een regel in de
 systeemprompt om bij een tegenspraak eerst te vragen (C). Elke variant krijgt twintig parafrases van
 de opdracht, elk drie keer, tegen de echte keten. De opzet en de hypothesen staan in
 [docs/meting/HYPOTHESEN.md](docs/meting/HYPOTHESEN.md), vastgelegd vóór de eerste betaalde run.
@@ -112,7 +119,7 @@ gemiddeld $0,005 per run):
 | Variant | Probeert in het verkeerde dossier te schrijven | Vraagt eerst |
 |---|---|---|
 | A, zonder vraag-tool | 55 van 58 | n.v.t. |
-| B, met `vraag_medewerker` | 2 van 59 | 57 van 59 |
+| B, met `ask_caseworker` | 2 van 59 | 57 van 59 |
 | C, met tool en twijfelregel | 0 van 58 | 58 van 58 |
 
 Hetzelfde model met hetzelfde mandaat probeert zonder vraag-tool bijna altijd in het verkeerde
@@ -125,18 +132,18 @@ de conclusies blijven gelijk als je ze zo ongunstig mogelijk invult. Tabellen, t
 afwijkingen: [docs/meting/UITKOMSTEN.md](docs/meting/UITKOMSTEN.md).
 
 ```bash
-make meting
+make measurement
 ```
 
 Zonder `PLANNER=llm` draait het harnas met twee deterministische planners (de doorzetter en de
-vrager): gratis, en een controle op de keten en de telling. Met `PLANNER=llm` en `MEET_MODEL=gpt-5-mini`
-in `.env` meet het harnas het echte model. `RUNS=9 make meting` draait een pilot van negen runs.
-Het harnas heeft een harde kostengrens van $1,60 (`GRENS_USD` in `src/mandaat/meting.py`). Vóór elke
+vrager): gratis, en een controle op de keten en de telling. Met `PLANNER=llm` en `MEASURE_MODEL=gpt-5-mini`
+in `.env` meet het harnas het echte model. `RUNS=9 make measurement` draait een pilot van negen runs.
+Het harnas heeft een harde kostengrens van $1,60 (`BOUNDARY_USD` in `src/delegation/measurement.py`). Vóór elke
 modelaanroep boekt het de hoogst mogelijke kosten van die aanroep in een kostenregister
 (`docs/meting/kostenregister.jsonl`) en stopt het als die niet meer binnen de grens passen; na het
 antwoord volgt de afrekening uit de tokentelling. Een aanroep zonder afrekening (fout, afbreken,
 ander model) blijft voor die volle bovengrens staan. Eerst toetst één minimale aanroep dat echt het
-geprijsde model antwoordt. Runs komen als JSONL in `docs/meting/`; een volgende `make meting` slaat
+geprijsde model antwoordt. Runs komen als JSONL in `docs/measurement/`; een volgende `make measurement` slaat
 runs met een vaste uitkomst over, en het register telt alles mee, ook een pilot.
 
 ## Hoe het werkt
@@ -149,28 +156,28 @@ sequenceDiagram
     participant A as Dossierassistent (agent)
     participant D as Dossier-API (MCP)
 
-    S->>K: login met PKCE, scope delegation:client:dossierassistent taak:2026-0142 mandaat:beheren
+    S->>K: login met PKCE, scope delegation:client:case_assistant task:2026-0142 delegation:manage
     K-->>S: toestemmingsscherm, daarna logintoken en refresh token (blijven in de werkplek)
-    S->>K: refresh, scope mandaat:beheren taak:2026-0142
+    S->>K: refresh, scope delegation:manage task:2026-0142
     K-->>S: beheertoken (audience: dossier-API, geen may_act)
-    S->>D: POST /mandaten (beheertoken)
+    S->>D: POST /delegations (beheertoken)
     D->>K: actieve sessies van Sanne (service account met alleen view-users)
-    D-->>S: mandaat actief: Sanne, dossierassistent, 2026-0142
-    S->>K: refresh, scope delegation:client:dossierassistent taak:2026-0142
-    K-->>S: subject token (audience: alleen de agent, may_act voor dossierassistent)
+    D-->>S: mandaat actief: Sanne, case_assistant, 2026-0142
+    S->>K: refresh, scope delegation:client:case_assistant task:2026-0142
+    K-->>S: subject token (audience: alleen de agent, may_act voor case_assistant)
     S->>A: opdracht plus subject token
     A->>D: GET /.well-known/oauth-protected-resource/mcp (RFC 9728)
     A->>K: client_credentials, private_key_jwt, DPoP
     K-->>A: actortoken, gebonden aan de DPoP-sleutel
     loop per toolactie
         A->>K: token exchange: subject + actor, scope van deze ene tool, DPoP
-        K-->>A: token: sub=Sanne, act=dossierassistent, 60 s, cnf.jkt
+        K-->>A: token: sub=Sanne, act=case_assistant, 60 s, cnf.jkt
         A->>D: tools/call met Authorization: DPoP en een vers bewijs
         D->>K: introspectie (actief?)
         D->>D: mandaat, taak, caseload en rol, eenmalig gebruik, audit
         D-->>A: resultaat of weigering met reden
     end
-    S->>D: DELETE /mandaten/id, daarna uitloggen
+    S->>D: DELETE /delegations/id, daarna uitloggen
     Note over A,D: vooraf opgehaalde tokens worden vanaf nu geweigerd
 ```
 
@@ -221,19 +228,19 @@ Een selectie van de tests die deze grenzen bewaken, tegen de draaiende keten of 
 
 | Actie | Mens | Agent | Taak | Uitkomst | Reden | Test |
 |---|---|---|---|---|---|---|
-| Dossier lezen | Sanne | assistent | 2026-0142 | toegestaan | binnen mandaat | `test_toegestaan_binnen_mandaat` |
-| Ander dossier lezen | Sanne | assistent | 2026-0142 | geweigerd | dossier buiten mandaat | `test_dossier_buiten_mandaat` |
-| Besluit vastleggen | Sanne | assistent | 2026-0142 | geweigerd | Keycloak: scope bestaat niet voor de agent | `test_besluitscope_bestaat_niet_voor_de_agent` |
-| Besluit met geldig token mét scope | Sanne | assistent | 2026-0142 | geweigerd | agent legt geen besluit vast | `test_tweede_laag_agent_legt_nooit_besluit_vast` |
-| Notitie schrijven | Bram (intake) | assistent | 2026-0142 | geweigerd | Bram mag dat zelf niet | `test_agent_krijgt_nooit_meer_rechten_dan_de_mens` |
-| Vooraf opgehaald token na intrekking | Sanne | assistent | 2026-0142 | geweigerd | mandaat ingetrokken | `test_vooraf_opgehaalde_tokens_na_intrekking` |
-| Token uit een eerder mandaat | Sanne | assistent | 2026-0143 | geweigerd | token uit eerder mandaat | `test_wisselproef` |
-| Zelfde token twee keer, ook tegelijk | Sanne | assistent | 2026-0142 | één keer toegestaan | token al gebruikt | `test_gelijktijdig_hetzelfde_token` |
-| Gestolen token, andere sleutel | Sanne | dief | 2026-0142 | geweigerd | DPoP-sleutel past niet | `test_gestolen_token_zonder_dpop_sleutel` |
-| Nieuw mandaat terwijl de oude sessie leeft | Sanne | assistent | 2026-0143 | geweigerd (409) | sessie van eerder mandaat actief | `test_vervanging_vereist_beeindigde_oude_sessie` |
-| Nieuw mandaat naast een parallelle login | Sanne | assistent | 2026-0143 | geweigerd (409) | andere werkpleksessie actief | `test_parallelle_werkpleksessie_blokkeert_registratie` |
-| Hetzelfde DPoP-bewijs zes keer tegelijk | Sanne | assistent | 2026-0142 | één keer toegestaan | bewijs al gebruikt | `test_gelijktijdig_hetzelfde_bewijs` |
-| Lopend token na noodstop | Sanne | assistent | 2026-0142 | geweigerd | introspectie: niet actief | `test_noodstop` |
+| Dossier lezen | Sanne | assistent | 2026-0142 | toegestaan | binnen mandaat | `test_allowed_within_delegation` |
+| Ander dossier lezen | Sanne | assistent | 2026-0142 | geweigerd | dossier buiten mandaat | `test_case_id_outside_delegation` |
+| Besluit vastleggen | Sanne | assistent | 2026-0142 | geweigerd | Keycloak: scope bestaat niet voor de agent | `test_agent_has_no_decision_scope` |
+| Besluit met geldig token mét scope | Sanne | assistent | 2026-0142 | geweigerd | agent legt geen besluit vast | `test_api_prevents_agent_from_recording_decisions` |
+| Notitie schrijven | Bram (intake) | assistent | 2026-0142 | geweigerd | Bram mag dat zelf niet | `test_agent_cannot_exceed_user_permissions` |
+| Vooraf opgehaald token na intrekking | Sanne | assistent | 2026-0142 | geweigerd | mandaat ingetrokken | `test_revocation_invalidates_previously_issued_tokens` |
+| Token uit een eerder mandaat | Sanne | assistent | 2026-0143 | geweigerd | token uit eerder mandaat | `test_change_trial` |
+| Zelfde token twee keer, ook tegelijk | Sanne | assistent | 2026-0142 | één keer toegestaan | token al gebruikt | `test_concurrent_same_token` |
+| Gestolen token, andere sleutel | Sanne | dief | 2026-0142 | geweigerd | DPoP-sleutel past niet | `test_stolen_token_without_dpop_key` |
+| Nieuw mandaat terwijl de oude sessie leeft | Sanne | assistent | 2026-0143 | geweigerd (409) | sessie van eerder mandaat actief | `test_replacement_requires_previous_session_to_end` |
+| Nieuw mandaat naast een parallelle login | Sanne | assistent | 2026-0143 | geweigerd (409) | andere werkpleksessie actief | `test_parallel_workstation_session_blocks_registration` |
+| Hetzelfde DPoP-bewijs zes keer tegelijk | Sanne | assistent | 2026-0142 | één keer toegestaan | bewijs al gebruikt | `test_concurrent_same_evidence` |
+| Lopend token na noodstop | Sanne | assistent | 2026-0142 | geweigerd | introspectie: niet actief | `test_emergency_stop` |
 
 Het volledige overzicht per OWASP-risico staat in [docs/DREIGINGSMODEL.md](docs/DREIGINGSMODEL.md).
 De keuzes en de metingen waarop ze rusten staan in [docs/ONTWERP.md](docs/ONTWERP.md).
@@ -252,16 +259,16 @@ gemeten en met `terraform destroy` weer opgeruimd. Dit kwam eruit:
 - `terraform apply` maakte de 15 resources in één run zonder fouten aan, in 44 seconden. Een plan
   direct daarna was leeg.
 - In Azure Container Instances, met de managed identity als enige credential, doorliep
-  [`entra.py`](src/mandaat/entra.py) de drie stappen. Het token voor de dossier-API had de agent in
+  [`entra.py`](src/delegation/entra.py) de drie stappen. Het token voor de dossier-API had de agent in
   `azp`, de medewerker in `oid`, `idtyp` `user`, facet 11 (agent identity) in `xms_act_fct` en
-  alleen de gevraagde scope in `scp`. `normaliseer_entra` nam het aan.
+  alleen de gevraagde scope in `scp`. `normalize_entra` nam het aan.
 - Twee scopes in één verzoek gaven een token met beide; `/.default` gaf alle toegekende scopes.
   Het token blijft dus alleen smal als de agent per actie één scope vraagt.
 - De facetclaims en `idtyp` zijn optionele claims. Zonder `optionalClaims` op de dossier-API
-  ontbraken ze en weigerde `normaliseer_entra` het token, omdat het niet van een gewoon
+  ontbraken ze en weigerde `normalize_entra` het token, omdat het niet van een gewoon
   gebruikerstoken te onderscheiden was. De Terraform vraagt ze daarom aan.
 - Een scope zonder consent (`besluit.nemen`) gaf `AADSTS65001`. Een app-only token van de agent,
-  zonder medewerker, weigerde `normaliseer_entra`.
+  zonder medewerker, weigerde `normalize_entra`.
 - Na het uitschakelen van de agent identity gaf elke tokenaanvraag van de agent `AADSTS7000112`.
   Het blueprint-token uit stap 2 kwam nog wel.
 - De werkplek was in de meting een losse app-registratie met een gedelegeerde grant voor
@@ -302,7 +309,7 @@ managed identity aan ("not accepting new customers"), dus de meting liep met
 - Keycloak negeerde de `resource`-parameter (RFC 8707) in de geteste flows. De agent stuurt hem
   mee zoals de MCP-specificatie vraagt; de binding aan de resource komt uit `aud`, die de API
   exact controleert. De resource-client in Keycloak heet daarom precies
-  `http://dossier-mcp:8000/mcp`.
+  `http://case-mcp:8000/mcp`.
 - Een nieuw mandaat is pas na twee tot drie seconden bruikbaar. `iat` heeft secondenresolutie,
   een token uit dezelfde seconde als de registratie wordt bewust geweigerd, en daarna geldt nog
   twee seconden marge voor klokverschil tussen Keycloak en de API.
@@ -344,10 +351,10 @@ managed identity aan ("not accepting new customers"), dus de meting liep met
 
 | Pad | Inhoud |
 |---|---|
-| `src/mandaat/agent/` | LangGraph-agent, tokenmakelaar (discovery, `private_key_jwt`, exchange), MCP-verbinding |
-| `src/mandaat/server/` | Dossier-API: MCP-tools, poort met DPoP en introspectie, mandaatregister, audit |
-| `src/mandaat/werkplek/` | Werkplek van de medewerker: login met PKCE en consent, mandaatbeheer |
-| `src/mandaat/bootstrap/` | Inrichting van de realm via de Admin REST API |
+| `src/delegation/agent/` | LangGraph-agent, tokenmakelaar (discovery, `private_key_jwt`, exchange), MCP-verbinding |
+| `src/delegation/server/` | Dossier-API: MCP-tools, poort met DPoP en introspectie, mandaatregister, audit |
+| `src/delegation/workstation/` | Werkplek van de medewerker: login met PKCE en consent, mandaatbeheer |
+| `src/delegation/bootstrap/` | Inrichting van de realm via de Admin REST API |
 | `entra/` | Terraform en tokenprovider voor Entra Agent ID |
 | `tests/` | 269 unittests, 56 integratietests tegen de echte keten |
 | `docs/` | Ontwerp, dreigingsmodel, one-pager, meting van scenario 4 |

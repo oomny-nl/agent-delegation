@@ -1,19 +1,18 @@
-# Lokale demoketen: Keycloak, inrichting, dossier-API (MCP) en, op verzoek, demo en tests.
-# Start alles met: make demo
+# Run make demo to start Keycloak, provision the realm and exercise the case API.
 name: agent-delegation
 
-x-omgeving: &omgeving
+x-environment: &environment
   KEYCLOAK_URL: http://keycloak:8080
-  RESOURCE_URL: http://dossier-mcp:8000/mcp
-  GEHEIMEN_DIR: /geheimen
-  DB_PAD: /data/mandaat.db
-  ANKER_PAD: /anker/audit-anker.log
+  RESOURCE_URL: http://case-mcp:8000/mcp
+  LAB_SECRETS_DIR: /lab_secrets
+  DB_PATH: /data/delegation.db
+  ANCHOR_PATH: /anchor/audit-anchor.log
   MAX_SKEW: "2"
   TZ: Europe/Amsterdam
 
 x-app: &app
   build: .
-  image: agent-delegation:lokaal
+  image: agent-delegation:local
 
 services:
   keycloak:
@@ -24,7 +23,7 @@ services:
       - --health-enabled=true
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?Kopieer .env.example naar .env}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?Copy .env.example to .env}
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:
@@ -41,24 +40,24 @@ services:
 
   init:
     <<: *app
-    command: ["mandaat-bootstrap"]
+    command: ["delegation-bootstrap"]
     environment:
-      <<: *omgeving
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?Kopieer .env.example naar .env}
+      <<: *environment
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?Copy .env.example to .env}
     volumes:
-      - geheimen:/geheimen
+      - lab_secrets:/lab_secrets
     depends_on:
       keycloak:
         condition: service_healthy
 
-  dossier-mcp:
+  case-mcp:
     <<: *app
-    command: ["mandaat-server"]
-    environment: *omgeving
+    command: ["delegation-server"]
+    environment: *environment
     volumes:
-      - geheimen:/geheimen:ro
+      - lab_secrets:/lab_secrets:ro
       - data:/data
-      - anker:/anker
+      - anchor:/anchor
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -73,12 +72,12 @@ services:
   demo:
     <<: *app
     profiles: ["demo"]
-    command: ["mandaat-demo"]
+    command: ["delegation-demo"]
     environment:
-      <<: *omgeving
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?Kopieer .env.example naar .env}
-      DEMO_BREEDTE: ${DEMO_BREEDTE:-100}
-      PLANNER: ${PLANNER:-deterministisch}
+      <<: *environment
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?Copy .env.example to .env}
+      DEMO_WIDTH: ${DEMO_WIDTH:-100}
+      PLANNER: ${PLANNER:-deterministic}
       DEMO_TEMPO: ${DEMO_TEMPO:-0}
       AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
       AZURE_OPENAI_DEPLOYMENT: ${AZURE_OPENAI_DEPLOYMENT:-}
@@ -88,22 +87,22 @@ services:
       OPENAI_MODEL: ${OPENAI_MODEL:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     volumes:
-      - geheimen:/geheimen:ro
+      - lab_secrets:/lab_secrets:ro
       - data:/data:ro
-      - anker:/anker:ro
+      - anchor:/anchor:ro
     depends_on:
-      dossier-mcp:
+      case-mcp:
         condition: service_healthy
 
-  meting:
+  measurement:
     <<: *app
-    profiles: ["meting"]
-    entrypoint: ["mandaat-meting"]
-    command: ["draai"]
+    profiles: ["measurement"]
+    entrypoint: ["delegation-measurement"]
+    command: ["run"]
     environment:
-      <<: *omgeving
-      PLANNER: ${PLANNER:-deterministisch}
-      MEET_MODEL: ${MEET_MODEL:-}
+      <<: *environment
+      PLANNER: ${PLANNER:-deterministic}
+      MEASURE_MODEL: ${MEASURE_MODEL:-}
       AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
       AZURE_OPENAI_DEPLOYMENT: ${AZURE_OPENAI_DEPLOYMENT:-}
       AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
@@ -112,28 +111,29 @@ services:
       OPENAI_MODEL: ${OPENAI_MODEL:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     volumes:
-      - geheimen:/geheimen:ro
+      - lab_secrets:/lab_secrets:ro
       - ./docs/meting:/app/docs/meting
+      - ./docs/measurement:/app/docs/measurement
     depends_on:
-      dossier-mcp:
+      case-mcp:
         condition: service_healthy
 
   tests:
     <<: *app
     profiles: ["tests"]
-    command: ["pytest", "-m", "integratie", "-v", "-p", "no:cacheprovider"]
+    command: ["pytest", "-m", "integration", "-v", "-p", "no:cacheprovider"]
     environment:
-      <<: *omgeving
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?Kopieer .env.example naar .env}
+      <<: *environment
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?Copy .env.example to .env}
     volumes:
-      - geheimen:/geheimen:ro
+      - lab_secrets:/lab_secrets:ro
       - data:/data:ro
-      - anker:/anker:ro
+      - anchor:/anchor:ro
     depends_on:
-      dossier-mcp:
+      case-mcp:
         condition: service_healthy
 
 volumes:
-  geheimen:
+  lab_secrets:
   data:
-  anker:
+  anchor:

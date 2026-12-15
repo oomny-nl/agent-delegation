@@ -14,7 +14,7 @@ build/
 .secrets/
 *.pem
 *.key
-geheimen/
+lab_secrets/
 data/
 
 # Terraform
@@ -29,3 +29,4 @@ data/
 
 # Meting: slot van het kostenregister
 docs/meting/*.lock
+docs/measurement/*.jsonl

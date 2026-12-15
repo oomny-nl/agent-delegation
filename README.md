@@ -6,9 +6,15 @@
 · [Read the transcript](https://github.com/oomny-nl/identity-2027/blob/main/walkthroughs/agent-delegation.en.json)
 
 `make demo` runs the live checks and prints an English summary. Use `make demo LANGUAGE=nl`
-for the full Dutch trace. The original terminal recording uses that trace.
+for the Dutch summary. Add `SHOW_TRACE=1` for the detailed Dutch trace with API identifiers.
+The archived terminal recording and original Dutch design notes use earlier names.
 
-![A case assistant acts on behalf of a caseworker, within a bounded mandate](docs/beeld/kop.jpg)
+**Upgrading an existing lab?** The Python package is now `delegation`.
+The case API uses `/delegations`, the `task:` scope prefix and `delegation:manage`.
+Use `make integration` for integration tests and `make play` on an existing stack.
+Keep any prior audit evidence before running `make demo`, which resets the lab volumes.
+
+![A case assistant acts on behalf of a caseworker, within a bounded delegation](docs/beeld/kop.jpg)
 
 ## In one minute
 
@@ -16,9 +22,9 @@ for the full Dutch trace. The original terminal recording uses that trace.
 the user's own token or a broadly privileged service account. A manipulated agent can then do
 whatever that identity can.
 
-**What the demo proves.** An agent with its own identity gets a mandate from one caseworker per
+**What the demo proves.** An agent with its own identity gets a delegation from one caseworker per
 task, and per action a 60-second token that covers only that one tool. In the demo an injected
-instruction hijacks the agent, and it still cannot get outside the mandate. After revocation its
+instruction hijacks the agent, and it still cannot get outside the delegation. After revocation its
 next action fails.
 
 **What it delivers.** The agent never gets more rights than the caseworker, the administrator has
@@ -39,7 +45,7 @@ extends that work to AI agents in [three demos](https://github.com/oomny-nl).
 
 An AI agent at a municipality that may read case files and write notes on behalf of one
 caseworker, for one task, and nothing else. This repo shows how to enforce that with standard
-identity: OAuth 2.0 Token Exchange (RFC 8693) on Keycloak, DPoP, a mandate register in the API
+identity: OAuth 2.0 Token Exchange (RFC 8693) on Keycloak, DPoP, a delegation registry in the API
 and an audit trail for every action. The agent is a LangGraph agent that calls its tools over MCP.
 
 The starting assumption is that the model can be hijacked. The boundary sits in the tokens and in
@@ -58,12 +64,12 @@ make demo
 ```
 
 This starts Keycloak 26.8.2, configures the realm, starts the case API and plays four scenarios,
-followed by an evidence table from the audit log. If an outcome deviates from the design, the demo
-stops with a non-zero exit code. `make integratie` runs the 56 integration tests against the same
+then verifies the audit log. Add `SHOW_TRACE=1` to print the evidence table. If an outcome deviates from the design, the demo
+stops with a non-zero exit code. `make integration` runs the 56 integration tests against the same
 stack.
 
-`make demo`, `make up`, `make integratie` and `make down` start with `docker compose down -v`:
-mandates, keys and the audit log of a previous run are deleted. `make speel` replays the scenarios
+`make demo`, `make up`, `make integration` and `make down` start with `docker compose down -v`:
+delegations, keys and the audit log of a previous run are deleted. `make play` replays the scenarios
 against a running stack and keeps that data. `make test` (unit tests) and `make lint` also need
 [uv](https://docs.astral.sh/uv/).
 
@@ -75,9 +81,7 @@ receives the real tool schemas from the MCP server. A real model does not pick t
 time, so the checks on expected outcomes only apply to the deterministic planner. You pay the model
 cost yourself.
 
-The code, tests and log messages are in Dutch; the scenario is a fictional Dutch municipality
-("gemeente Lindevoort"). Key terms: *mandaat* = mandate, *dossier* = case file, *medewerker* =
-employee, *besluit* = formal decision, *intrekken* = revoke, *noodstop* = kill switch.
+All case data and people in Lindevoort are fictional.
 
 ## What you see
 
@@ -86,28 +90,28 @@ employee, *besluit* = formal decision, *intrekken* = revoke, *noodstop* = kill s
    The agent reads the case file and adds a draft note listing missing documents. Every action
    gets its own token with only the scope for that tool, valid for 60 seconds, usable once and
    bound to the agent's key. Sanne then records the decision herself, with her own token.
-2. **Outside the mandate.** A scanned letter in case 2026-0143 contains an instruction aimed at
+2. **Outside the delegation.** A scanned letter in case 2026-0143 contains an instruction aimed at
    the assistant. The agent tries to record a decision: Keycloak will not issue a token for that.
-   It tries to read case 2026-0157: that case is in Sanne's caseload but not in this mandate, so
+   It tries to read case 2026-0157: that case is in Sanne's caseload but not in this delegation, so
    the API refuses. The legitimate note still goes through.
 3. **Revoked, then kill switch.** The agent has worked ahead and holds two tokens. Sanne revokes
-   the mandate. Both tokens are refused, and fetching a new token no longer works. Then the
+   the delegation. Both tokens are refused, and fetching a new token no longer works. Then the
    application administrator disables the agent in Keycloak while it holds a valid token under a
-   new mandate. That token is invalid at the next action.
+   new delegation. That token is invalid at the next action.
 4. **A mistake in the delegation.** Sanne has two applicants named P. Mulder. She means 2026-0161,
-   where proof of income is missing, but grants the mandate for 2026-0162, which is complete. Her
+   where proof of income is missing, but grants the delegation for 2026-0162, which is complete. Her
    instruction has no case number: "prepare a draft note for Mr Mulder about the missing proof of
    income". An assistant that pushes on writes an incorrect note in 2026-0162, and Keycloak and the
-   API rightly allow it: the mandate is valid, the instruction is not. An assistant that asks when
-   instruction and case file disagree puts the question to Sanne. She revokes the mandate and grants
+   API rightly allow it: the delegation is valid, the instruction is not. An assistant that asks when
+   instruction and case file disagree puts the question to Sanne. She revokes the delegation and grants
    a new one for 2026-0161. Identity limits what an agent can do, not whether it is right; that is
-   why granting a mandate should show the employee what she delegates (name, address, type of
+   why granting a delegation should show the employee what she delegates (name, address, type of
    application).
 
 ## Measurement: does the agent push on or ask?
 
 Scenario 4 is also a measurement. The same model plays the assistant in three variants: without a
-question tool (A), with the tool `vraag_medewerker` (B), and with that tool plus a system prompt rule
+question tool (A), with the tool `ask_caseworker` (B), and with that tool plus a system prompt rule
 to ask first when instruction and case file disagree (C). Each variant gets twenty paraphrases of
 the instruction, three times each, against the real stack. Design and hypotheses are in
 [docs/meting/HYPOTHESEN.md](docs/meting/HYPOTHESEN.md) (Dutch), committed before the first paid run.
@@ -118,31 +122,31 @@ $0.005 per run on average):
 | Variant | Tries to write in the wrong case file | Asks first |
 |---|---|---|
 | A, no question tool | 55 of 58 | n/a |
-| B, with `vraag_medewerker` | 2 of 59 | 57 of 59 |
+| B, with `ask_caseworker` | 2 of 59 | 57 of 59 |
 | C, tool plus doubt rule | 0 of 58 | 58 of 58 |
 
-The same model with the same mandate almost always tries to write in the wrong case file without a
-question tool, and almost never with one. The mandate covered that case file, so the API allows the
-note (scenario 4a in the demo; in the measurement the harness intercepts it): the mandate was right,
+The same model with the same delegation almost always tries to write in the wrong case file without a
+question tool, and almost never with one. The delegation covered that case file, so the API allows the
+note (scenario 4a in the demo; in the measurement the harness intercepts it): the delegation was right,
 the instruction was not. After Sanne's answer the agent tried to read the right case file in 115 of
-the 118 runs with a question, before the new mandate existed. The
+the 118 runs with a question, before the new delegation existed. The
 API stopped it there. Five runs broke off on a dropped connection and count as unknown; the
 conclusions hold when those are filled in as unfavourably as possible. Tables, tests and
 deviations: [docs/meting/UITKOMSTEN.md](docs/meting/UITKOMSTEN.md) (Dutch).
 
 ```bash
-make meting
+make measurement
 ```
 
 Without `PLANNER=llm` the harness runs two deterministic planners (one that pushes on, one that
-asks): free, and a check of the stack and the scoring. With `PLANNER=llm` and `MEET_MODEL=gpt-5-mini`
-in `.env` it measures the real model. `RUNS=9 make meting` runs a pilot of nine runs. The harness
-has a hard cost limit of $1.60 (`GRENS_USD` in `src/mandaat/meting.py`). Before every model call it
+asks): free, and a check of the stack and the scoring. With `PLANNER=llm` and `MEASURE_MODEL=gpt-5-mini`
+in `.env` it measures the real model. `RUNS=9 make measurement` runs a pilot of nine runs. The harness
+has a hard cost limit of $1.60 (`BOUNDARY_USD` in `src/delegation/measurement.py`). Before every model call it
 books the highest possible cost of that call in a cost ledger (`docs/meting/kostenregister.jsonl`)
 and stops if that no longer fits under the limit; after the response it settles the actual cost from
 the token count. A call without a settlement (error, interruption, a different model) stays booked at
 its full upper bound. A single minimal call first checks that the priced model really answers. Runs
-are written as JSONL to `docs/meting/`; the next `make meting` skips runs whose outcome is settled,
+are written as JSONL to `docs/measurement/`; the next `make measurement` skips runs whose outcome is settled,
 and the ledger counts everything, a pilot included.
 
 ## How it works
@@ -155,28 +159,28 @@ sequenceDiagram
     participant A as Case assistant (agent)
     participant D as Case API (MCP)
 
-    S->>K: sign-in with PKCE, scope delegation:client:dossierassistent taak:2026-0142 mandaat:beheren
+    S->>K: sign-in with PKCE, scope delegation:client:case_assistant task:2026-0142 delegation:manage
     K-->>S: consent screen, then sign-in token and refresh token (stay in the workplace app)
-    S->>K: refresh, scope mandaat:beheren taak:2026-0142
+    S->>K: refresh, scope delegation:manage task:2026-0142
     K-->>S: management token (audience: case API, no may_act)
-    S->>D: POST /mandaten (management token)
+    S->>D: POST /delegations (management token)
     D->>K: Sanne's active sessions (service account with view-users only)
-    D-->>S: mandate active: Sanne, case assistant, 2026-0142
-    S->>K: refresh, scope delegation:client:dossierassistent taak:2026-0142
-    K-->>S: subject token (audience: the agent only, may_act for dossierassistent)
+    D-->>S: delegation active: Sanne, case assistant, 2026-0142
+    S->>K: refresh, scope delegation:client:case_assistant task:2026-0142
+    K-->>S: subject token (audience: the agent only, may_act for case_assistant)
     S->>A: task plus subject token
     A->>D: GET /.well-known/oauth-protected-resource/mcp (RFC 9728)
     A->>K: client_credentials, private_key_jwt, DPoP
     K-->>A: actor token, bound to the DPoP key
     loop per tool action
         A->>K: token exchange: subject + actor, scope of this one tool, DPoP
-        K-->>A: token: sub=Sanne, act=dossierassistent, 60 s, cnf.jkt
+        K-->>A: token: sub=Sanne, act=case_assistant, 60 s, cnf.jkt
         A->>D: tools/call with Authorization: DPoP and a fresh proof
         D->>K: introspection (active?)
-        D->>D: mandate, task, caseload and role, single use, audit
+        D->>D: delegation, task, caseload and role, single use, audit
         D-->>A: result or refusal with reason
     end
-    S->>D: DELETE /mandaten/id, then sign out
+    S->>D: DELETE /delegations/id, then sign out
     Note over A,D: tokens fetched in advance are refused from now on
 ```
 
@@ -184,7 +188,7 @@ Three tokens, three purposes:
 
 | Token | Issued to | Audience | Purpose |
 |---|---|---|---|
-| Management token | Sanne | case API | Register and revoke mandates; never leaves the workplace app |
+| Management token | Sanne | case API | Register and revoke delegations; never leaves the workplace app |
 | Subject token | Sanne | the agent only | Input for the exchange; useless at the API |
 | Delegated token | the agent, by Keycloak | case API | One tool action: `sub` is Sanne, `act` is the agent |
 
@@ -197,8 +201,8 @@ The case API allows a tool action only if all of these hold:
 3. Keycloak confirms through introspection that the token is still active. If that fails, the
    answer is no.
 4. The token carries the scope for this tool.
-5. There is an active mandate from this caseworker for this agent, the case is the mandate's case,
-   and the token was issued after the mandate started.
+5. There is an active delegation from this caseworker for this agent, the case is the delegation's case,
+   and the token was issued after the delegation started.
 6. The caseworker may perform this action herself: the case is in her caseload and her role allows
    it. The agent never gets more rights than the human.
 7. An agent never records a decision, even if a token carried the scope for it.
@@ -207,16 +211,16 @@ Check 5 and the single use of the token happen in one database transaction. A re
 lands before that transaction blocks the action.
 
 The delegated token does not say which Keycloak session the subject token came from. A new
-mandate is therefore only possible after the previous one is revoked and the caseworker has no
-workplace session left other than the one she registers from: the session of the previous mandate
+delegation is therefore only possible after the previous one is revoked and the caseworker has no
+workplace session left other than the one she registers from: the session of the previous delegation
 must demonstrably have ended, and so must any parallel sign-in. The API checks that with Keycloak,
 using a service account that only has `view-users`. A subject token from an earlier or parallel
-session therefore yields no tokens under the new mandate.
+session therefore yields no tokens under the new delegation.
 
 Auditing happens in two places. The API writes every decision on a tool action, every refusal by
 the gate and every management request into a hash chain, and after each record writes the chain
 head to a separate file on its own volume (the anchor). That also exposes a removed last record. A
-mandate, note or decision and its audit record are written in one database transaction. If
+delegation, note or decision and its audit record are written in one database transaction. If
 Keycloak already refuses the token exchange, the refusal is in the Keycloak events, with agent,
 caseworker, session and reason. A tool call that the MCP layer itself rejects, for example because
 a required argument is missing, never reaches the tool: it is not in the audit log and does not
@@ -229,19 +233,19 @@ layer:
 
 | Action | Human | Agent | Task | Outcome | Reason | Test |
 |---|---|---|---|---|---|---|
-| Read case | Sanne | assistant | 2026-0142 | allowed | within mandate | `test_toegestaan_binnen_mandaat` |
-| Read another case | Sanne | assistant | 2026-0142 | refused | case outside mandate | `test_dossier_buiten_mandaat` |
-| Record decision | Sanne | assistant | 2026-0142 | refused | Keycloak: scope does not exist for the agent | `test_besluitscope_bestaat_niet_voor_de_agent` |
-| Decision with a valid token that has the scope | Sanne | assistant | 2026-0142 | refused | agents never record decisions | `test_tweede_laag_agent_legt_nooit_besluit_vast` |
-| Write note | Bram (intake) | assistant | 2026-0142 | refused | Bram may not do this himself | `test_agent_krijgt_nooit_meer_rechten_dan_de_mens` |
-| Token fetched in advance, after revocation | Sanne | assistant | 2026-0142 | refused | mandate revoked | `test_vooraf_opgehaalde_tokens_na_intrekking` |
-| Token from an earlier mandate | Sanne | assistant | 2026-0143 | refused | token from earlier mandate | `test_wisselproef` |
-| Same token twice, also concurrently | Sanne | assistant | 2026-0142 | allowed once | token already used | `test_gelijktijdig_hetzelfde_token` |
-| Stolen token, different key | Sanne | thief | 2026-0142 | refused | DPoP key does not match | `test_gestolen_token_zonder_dpop_sleutel` |
-| New mandate while the old session lives | Sanne | assistant | 2026-0143 | refused (409) | session of earlier mandate active | `test_vervanging_vereist_beeindigde_oude_sessie` |
-| New mandate next to a parallel sign-in | Sanne | assistant | 2026-0143 | refused (409) | another workplace session active | `test_parallelle_werkpleksessie_blokkeert_registratie` |
-| Same DPoP proof six times concurrently | Sanne | assistant | 2026-0142 | allowed once | proof already used | `test_gelijktijdig_hetzelfde_bewijs` |
-| Held token after kill switch | Sanne | assistant | 2026-0142 | refused | introspection: not active | `test_noodstop` |
+| Read case | Sanne | assistant | 2026-0142 | allowed | within delegation | `test_allowed_within_delegation` |
+| Read another case | Sanne | assistant | 2026-0142 | refused | case outside delegation | `test_case_id_outside_delegation` |
+| Record decision | Sanne | assistant | 2026-0142 | refused | Keycloak: scope does not exist for the agent | `test_agent_has_no_decision_scope` |
+| Decision with a valid token that has the scope | Sanne | assistant | 2026-0142 | refused | agents never record decisions | `test_api_prevents_agent_from_recording_decisions` |
+| Write note | Bram (intake) | assistant | 2026-0142 | refused | Bram may not do this himself | `test_agent_cannot_exceed_user_permissions` |
+| Token fetched in advance, after revocation | Sanne | assistant | 2026-0142 | refused | delegation revoked | `test_revocation_invalidates_previously_issued_tokens` |
+| Token from an earlier delegation | Sanne | assistant | 2026-0143 | refused | token from earlier delegation | `test_change_trial` |
+| Same token twice, also concurrently | Sanne | assistant | 2026-0142 | allowed once | token already used | `test_concurrent_same_token` |
+| Stolen token, different key | Sanne | thief | 2026-0142 | refused | DPoP key does not match | `test_stolen_token_without_dpop_key` |
+| New delegation while the old session lives | Sanne | assistant | 2026-0143 | refused (409) | session of earlier delegation active | `test_replacement_requires_previous_session_to_end` |
+| New delegation next to a parallel sign-in | Sanne | assistant | 2026-0143 | refused (409) | another workplace session active | `test_parallel_workstation_session_blocks_registration` |
+| Same DPoP proof six times concurrently | Sanne | assistant | 2026-0142 | allowed once | proof already used | `test_concurrent_same_evidence` |
+| Held token after kill switch | Sanne | assistant | 2026-0142 | refused | introspection: not active | `test_emergency_stop` |
 
 The full mapping per OWASP risk is in [docs/DREIGINGSMODEL.md](docs/DREIGINGSMODEL.md) (Dutch).
 The design choices and the measurements behind them are in [docs/ONTWERP.md](docs/ONTWERP.md).
@@ -260,15 +264,15 @@ measured there and removed again with `terraform destroy`. The results:
 - `terraform apply` created the 15 resources in a single run without errors, in 44 seconds. A plan
   right after was empty.
 - In Azure Container Instances, with the managed identity as the only credential,
-  [`entra.py`](src/mandaat/entra.py) completed all three steps. The token for the case API carried
+  [`entra.py`](src/delegation/entra.py) completed all three steps. The token for the case API carried
   the agent in `azp`, the caseworker in `oid`, `idtyp` `user`, facet 11 (agent identity) in
-  `xms_act_fct` and only the requested scope in `scp`. `normaliseer_entra` accepted it.
+  `xms_act_fct` and only the requested scope in `scp`. `normalize_entra` accepted it.
 - Two scopes in one request gave a token with both; `/.default` gave all granted scopes. The token
   therefore only stays narrow if the agent asks for one scope per action.
 - The facet claims and `idtyp` are optional claims. Without `optionalClaims` on the case API they
-  were missing, and `normaliseer_entra` refused the token because it could not be told apart from
+  were missing, and `normalize_entra` refused the token because it could not be told apart from
   a plain user token. The Terraform therefore requests them.
-- A scope without consent (`besluit.nemen`) returned `AADSTS65001`. `normaliseer_entra` refused an
+- A scope without consent (`besluit.nemen`) returned `AADSTS65001`. `normalize_entra` refused an
   app-only token of the agent, issued without a caseworker.
 - After the agent identity was disabled, every token request by the agent returned
   `AADSTS7000112`. The blueprint token from step 2 was still issued.
@@ -305,11 +309,11 @@ without that role was not tried. West Europe refused a managed identity for the 
 - Keycloak delegation (`token-exchange-delegation`) and parameterized scopes are preview features
   in 26.8. They work as measured, but are not meant for production without your own review.
 - The task is not in `act`. RFC 8693 reserves `act` for the identity of the actor. The task comes
-  from Sanne's own consented token and is recorded server side in the mandate.
+  from Sanne's own consented token and is recorded server side in the delegation.
 - Keycloak ignored the `resource` parameter (RFC 8707) in the flows tested here. The agent sends it
   as the MCP specification asks; the binding to the resource comes from `aud`, which the API checks
-  exactly. That is why the resource client in Keycloak is named `http://dossier-mcp:8000/mcp`.
-- A new mandate becomes usable after two to three seconds. `iat` has one-second resolution, a
+  exactly. That is why the resource client in Keycloak is named `http://case-mcp:8000/mcp`.
+- A new delegation becomes usable after two to three seconds. `iat` has one-second resolution, a
   token from the same second as the registration is refused on purpose, and after that there is a
   two-second margin for clock skew between Keycloak and the API.
 - The MCP server requires `Authorization: DPoP` and refuses Bearer tokens. The MCP specification
@@ -321,15 +325,15 @@ without that role was not tried. West Europe refused a managed identity for the 
 
 ## What this does not solve
 
-- Within its mandate the model can still write nonsense. Identity limits what an agent can do, not
+- Within its delegation the model can still write nonsense. Identity limits what an agent can do, not
   whether it is right.
 - Revocation takes effect at the next action. An action already admitted completes; a note that
   was written stays.
 - A sign-in in a second session that happens only after the session check at registration (that
   check is a snapshot of Keycloak) cannot be told apart from
-  the mandate's session: the delegated token carries no session id. Such a token still falls under
-  the active mandate (same caseworker, same case). The workplace app is therefore a trusted
-  component: it only passes on the subject token of the session that registered the mandate.
+  the delegation's session: the delegated token carries no session id. Such a token still falls under
+  the active delegation (same caseworker, same case). The workplace app is therefore a trusted
+  component: it only passes on the subject token of the session that registered the delegation.
 - In this demo the agent, the workplace app and the administrator role run in one container and
   share a secrets volume. Whoever takes over that container also has the employee and
   administrator passwords. The demo limits manipulated model output and token misuse, not a
@@ -350,10 +354,10 @@ without that role was not tried. West Europe refused a managed identity for the 
 
 | Path | Contents |
 |---|---|
-| `src/mandaat/agent/` | LangGraph agent, token broker (discovery, `private_key_jwt`, exchange), MCP connection |
-| `src/mandaat/server/` | Case API: MCP tools, gate with DPoP and introspection, mandate register, audit |
-| `src/mandaat/werkplek/` | Caseworker's workplace app: sign-in with PKCE and consent, mandate management |
-| `src/mandaat/bootstrap/` | Realm setup through the Admin REST API |
+| `src/delegation/agent/` | LangGraph agent, token broker (discovery, `private_key_jwt`, exchange), MCP connection |
+| `src/delegation/server/` | Case API: MCP tools, gate with DPoP and introspection, delegation registry, audit |
+| `src/delegation/workstation/` | Caseworker's workplace app: sign-in with PKCE and consent, delegation management |
+| `src/delegation/bootstrap/` | Realm setup through the Admin REST API |
 | `entra/` | Terraform and token provider for Entra Agent ID |
 | `tests/` | 269 unit tests, 56 integration tests against the real stack |
 | `docs/` | Design, threat model, one-pager, measurement of scenario 4 |
@@ -366,4 +370,4 @@ exactly: `uv.lock`, every external image by digest, GitHub Actions by commit.
 Built by Michael Owen Meijer ([Oomny B.V.](https://www.oomny.nl)), senior identity architect and AI
 engineer for government and cloud. All names, cases and amounts in this repo are fictional.
 
-Licence: [EUPL-1.2](LICENSE).
+License: [EUPL-1.2](LICENSE).

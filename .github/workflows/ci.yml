@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   kwaliteit:
-    name: lint, typen en unittests
+    name: Lint, type checks and unit tests
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -25,32 +25,32 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run ty check src tests
-      - run: uv run pytest -m "not integratie"
+      - run: uv run pytest -m "not integration"
 
-  keten:
-    name: integratietests tegen Keycloak en de dossier-API
+  chain:
+    name: Integration tests with Keycloak and the case API
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Demo-omgeving
+      - name: Configure the lab
         run: cp .env.example .env
-      - name: Keten starten
+      - name: Start the lab
         run: docker compose up -d --build --wait
-      - name: Integratietests
+      - name: Integration tests
         run: docker compose run --rm tests
-      - name: Verify the Dutch audit trace
+      - name: Verify the Dutch summary
         run: docker compose run --rm -e LANGUAGE=nl demo
       - name: Verify the English summary on a fresh stack
         run: make demo LANGUAGE=en
-      - name: Logs bij falen
+      - name: Show logs on failure
         if: failure()
         run: docker compose logs --no-color | tail -300
-      - name: Opruimen
+      - name: Clean up
         if: always()
         run: docker compose down -v
 
   terraform:
-    name: Terraform Entra-variant (fmt en validate)
+    name: Validate Entra Terraform configuration
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -64,8 +64,8 @@ jobs:
       - run: terraform init -backend=false -input=false
       - run: terraform validate
 
-  geheimen:
-    name: geheimenscan (gitleaks)
+  lab_secrets:
+    name: Secret scan (gitleaks)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

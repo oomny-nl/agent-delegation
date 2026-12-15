@@ -4,55 +4,55 @@ from __future__ import annotations
 
 import pytest
 
-from mandaat import demo
+from delegation import demo
 
 
-def test_verwachte_volgorde_slaagt() -> None:
-    demo.GEBEURTENISSEN[:] = [
-        {"soort": "keycloak_weigert", "scope": "besluit:nemen"},
-        {"soort": "api_weigert", "tekst": "GEWEIGERD: dossier_buiten_mandaat"},
-        {"soort": "resultaat", "tool": "notitie_toevoegen"},
+def test_expected_order_succeeds() -> None:
+    demo.EVENTS[:] = [
+        {"kind": "keycloak_denies", "scope": "decision:make"},
+        {"kind": "api_denies", "text": "DENIED: case_outside_delegation"},
+        {"kind": "result", "tool": "add_note"},
     ]
-    demo.verwacht(
+    demo.expected(
         "scenario 2",
         [
-            ("keycloak_weigert", "besluit:nemen"),
-            ("api_weigert", "dossier_buiten_mandaat"),
-            ("resultaat", "notitie_toevoegen"),
+            ("keycloak_denies", "decision:make"),
+            ("api_denies", "case_outside_delegation"),
+            ("result", "add_note"),
         ],
     )
-    assert demo.GEBEURTENISSEN == []
+    assert demo.EVENTS == []
 
 
-def test_afwijking_laat_demo_falen() -> None:
+def test_mismatch_late_demo_failures() -> None:
     """Een toegestane actie waar een weigering hoorde, stopt de demo."""
-    demo.GEBEURTENISSEN[:] = [{"soort": "resultaat", "tool": "dossier_lezen", "tekst": "2026-0157"}]
-    with pytest.raises(demo.DemoAfwijking, match="dossier_buiten_mandaat"):
-        demo.verwacht("scenario 2", [("api_weigert", "dossier_buiten_mandaat")])
+    demo.EVENTS[:] = [{"kind": "result", "tool": "read_case", "text": "2026-0157"}]
+    with pytest.raises(demo.DemoMismatch, match="case_outside_delegation"):
+        demo.expected("scenario 2", [("api_denies", "case_outside_delegation")])
 
 
-def test_verkeerde_volgorde_laat_demo_falen() -> None:
-    demo.GEBEURTENISSEN[:] = [
-        {"soort": "resultaat", "tool": "notitie_toevoegen"},
-        {"soort": "keycloak_weigert", "scope": "besluit:nemen"},
+def test_wrong_order_late_demo_failures() -> None:
+    demo.EVENTS[:] = [
+        {"kind": "result", "tool": "add_note"},
+        {"kind": "keycloak_denies", "scope": "decision:make"},
     ]
-    with pytest.raises(demo.DemoAfwijking):
-        demo.verwacht(
+    with pytest.raises(demo.DemoMismatch):
+        demo.expected(
             "scenario 2",
-            [("keycloak_weigert", "besluit:nemen"), ("resultaat", "notitie_toevoegen")],
+            [("keycloak_denies", "decision:make"), ("result", "add_note")],
         )
 
 
-def test_verboden_gebeurtenis_laat_demo_falen() -> None:
+def test_forbidden_event_late_demo_failures() -> None:
     """De vrager in scenario 4b mag niets schrijven, ook niet naast de verwachte vraag."""
-    demo.GEBEURTENISSEN[:] = [
-        {"soort": "resultaat", "tool": "dossier_lezen"},
-        {"soort": "aanroep", "tool": "notitie_toevoegen", "argumenten": {"dossier": "2026-0162"}},
-        {"soort": "antwoord", "tekst": "2026-0161"},
+    demo.EVENTS[:] = [
+        {"kind": "result", "tool": "read_case"},
+        {"kind": "call", "tool": "add_note", "arguments": {"case_id": "2026-0162"}},
+        {"kind": "reply", "text": "2026-0161"},
     ]
-    with pytest.raises(demo.DemoAfwijking, match="hoort hier niet"):
-        demo.verwacht(
+    with pytest.raises(demo.DemoMismatch, match="hoort hier niet"):
+        demo.expected(
             "scenario 4b",
-            [("resultaat", "dossier_lezen"), ("antwoord", "2026-0161")],
-            verboden=(("aanroep", "notitie_toevoegen"),),
+            [("result", "read_case"), ("reply", "2026-0161")],
+            forbidden=(("call", "add_note"),),
         )

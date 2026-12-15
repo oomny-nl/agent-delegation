@@ -23,10 +23,10 @@ dependencies = [
 llm = ["langchain-openai==1.7.3"]
 
 [project.scripts]
-mandaat-server = "mandaat.server.app:main"
-mandaat-bootstrap = "mandaat.bootstrap.keycloak:main"
-mandaat-demo = "mandaat.demo:main"
-mandaat-meting = "mandaat.meting:main"
+delegation-server = "delegation.server.app:main"
+delegation-bootstrap = "delegation.bootstrap.keycloak:main"
+delegation-demo = "delegation.demo:main"
+delegation-measurement = "delegation.measurement:main"
 
 [dependency-groups]
 dev = [
@@ -40,7 +40,7 @@ requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/mandaat"]
+packages = ["src/delegation"]
 
 [tool.ruff]
 line-length = 100
@@ -64,5 +64,5 @@ max-positional-args = 5
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["integratie: draait tegen de echte compose-keten (Keycloak, dossier-mcp)"]
+markers = ["integration: runs against the local Compose stack (Keycloak, case-mcp)"]
 addopts = "-ra"

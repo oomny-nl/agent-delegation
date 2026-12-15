@@ -24,14 +24,14 @@ An agent is treated as seriously as an employee when it comes to identity:
 
 - **Its own identity.** The agent is a client of its own, with a key instead of a shared secret.
   In the Entra variant: an agent identity with a sponsor, secretless through a managed identity.
-- **A mandate per task.** The employee consents to one agent and one task. For every action the
+- **Task-specific delegation.** The employee consents to one agent and one task. For every action the
   agent gets a token with only the rights for that one tool, valid for 60 seconds, usable once
   and bound to its key (OAuth 2.0 Token Exchange, DPoP).
 - **Never more than the human.** The API only allows what the agent, the employee and the task
   all permit. An agent never records a formal decision.
-- **Revocable.** The employee revokes the mandate and the next action fails, including with tokens
+- **Revocable.** The employee revokes delegated access and the next action fails, including with tokens
   fetched in advance. The administrator has a kill switch.
-- **Audit trail.** Every decision the API makes on a tool action or a mandate is recorded in a
+- **Audit trail.** Every decision the API makes about a tool call or delegation is recorded in a
   hash chain with a separate anchor: who, on whose behalf, which tool, which case, which token,
   and why. Refused token requests are in the Keycloak events.
 
@@ -39,8 +39,8 @@ An agent is treated as seriously as an employee when it comes to identity:
 
 A public repository with a working demo in one command (`make demo`). A LangGraph agent works
 over MCP on the case API of a fictional municipality. In the second scenario the demo
-simulates an agent that follows an instruction injected into a case file, and the boundary holds: Keycloak refuses the token
-for a decision, and the API refuses the case outside the mandate.
+simulates an agent that follows an instruction injected into a case file, and Keycloak refuses the token
+for a decision, and the API refuses the case outside the delegated scope.
 
 56 integration tests against the real stack. A threat model against the OWASP Top 10 for Agentic
 Applications 2026 and the OWASP Non-Human Identities Top 10, with the status and tests for each
@@ -55,6 +55,6 @@ Identity and security since 2011, nearly eight years for the four largest Dutch 
 federation, Entra ID, Keycloak as the successor to Azure AD B2C (API access in production since
 October 2026) and the move from personal access tokens to managed identities. Since 2026 I have been
 building AI agents with tool calling and MCP. That intersection is exactly where public
-organisations are now: admitting agents without losing control over access.
+organizations are now: admitting agents without losing control over access.
 
 **Repo:** github.com/oomny-nl/agent-delegation · **Site:** www.oomny.nl · **Mail:** michael@oomny.nl

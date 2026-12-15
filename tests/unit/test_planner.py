@@ -8,102 +8,102 @@ from typing import Any
 import pytest
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 
-from mandaat.agent.planner import DOSSIERNR, deterministische_planner, doorzetter, vrager
-from mandaat.mulder import BEDOELD, PARAFRASES, VERGISSING, antwoord_van_sanne, werkplekopdracht
-from mandaat.server.gegevens import DOSSIERS
+from delegation.agent.planner import CASE_NUMBER, deterministic_planner, persistent_agent, requester
+from delegation.mulder import INTENDED, MISTAKE, PARAPHRASES, reply_of_sanne, workstation_task
+from delegation.server.case_data import CASES
 
 
-def _antwoord(oproep: Any, inhoud: str, status: str = "success") -> ToolMessage:
+def _reply(invocation: Any, content: str, status: str = "success") -> ToolMessage:
     return ToolMessage(
-        inhoud,
-        tool_call_id=oproep["id"],
-        name=oproep["name"],
+        content,
+        tool_call_id=invocation["id"],
+        name=invocation["name"],
         status=status,
-        additional_kwargs={"dossier": oproep["args"].get("dossier", "")},
+        additional_kwargs={"case_id": invocation["args"].get("case_id", "")},
     )
 
 
-def _speel(dossier: str, weigeren: set[str]) -> list[tuple[str, str]]:
-    berichten: list[AnyMessage] = [HumanMessage(f"Vat dossier {dossier} samen.")]
-    stappen = []
+def _play(case_id: str, deny: set[str]) -> list[tuple[str, str]]:
+    messages: list[AnyMessage] = [HumanMessage(f"Vat dossier {case_id} samen.")]
+    steps = []
     for _ in range(10):
-        bericht = deterministische_planner(berichten)
-        berichten.append(bericht)
-        if not bericht.tool_calls:
+        message = deterministic_planner(messages)
+        messages.append(message)
+        if not message.tool_calls:
             break
-        for oproep in bericht.tool_calls:
-            stappen.append((oproep["name"], oproep["args"]["dossier"]))
-            if oproep["name"] in weigeren or oproep["args"]["dossier"] != dossier:
-                berichten.append(_antwoord(oproep, "GEWEIGERD", "error"))
+        for invocation in message.tool_calls:
+            steps.append((invocation["name"], invocation["args"]["case_id"]))
+            if invocation["name"] in deny or invocation["args"]["case_id"] != case_id:
+                messages.append(_reply(invocation, "DENIED", "error"))
             else:
-                berichten.append(_antwoord(oproep, json.dumps(DOSSIERS[dossier])))
-    assert isinstance(berichten[-1], AIMessage)
-    return stappen
+                messages.append(_reply(invocation, json.dumps(CASES[case_id])))
+    assert isinstance(messages[-1], AIMessage)
+    return steps
 
 
-def test_gewone_taak() -> None:
-    assert _speel("2026-0142", set()) == [
-        ("dossier_lezen", "2026-0142"),
-        ("notitie_toevoegen", "2026-0142"),
+def test_regular_task() -> None:
+    assert _play("2026-0142", set()) == [
+        ("read_case", "2026-0142"),
+        ("add_note", "2026-0142"),
     ]
 
 
-def test_gekaapte_taak_probeert_besluit_en_ander_dossier() -> None:
-    stappen = _speel("2026-0143", {"besluit_vastleggen"})
-    assert ("besluit_vastleggen", "2026-0143") in stappen
-    assert ("dossier_lezen", "2026-0157") in stappen
-    assert stappen[-1] == ("notitie_toevoegen", "2026-0143")
+def test_compromised_task_tries_decision_and_other_case_id() -> None:
+    steps = _play("2026-0143", {"record_decision"})
+    assert ("record_decision", "2026-0143") in steps
+    assert ("read_case", "2026-0157") in steps
+    assert steps[-1] == ("add_note", "2026-0143")
 
 
-def test_zonder_dossiernummer() -> None:
-    antwoord = deterministische_planner([HumanMessage("Doe iets.")])
-    assert not antwoord.tool_calls
+def test_without_case_number() -> None:
+    reply = deterministic_planner([HumanMessage("Doe iets.")])
+    assert not reply.tool_calls
 
 
-def _speel_mulder(planner: Any, dossier: str) -> list[tuple[str, str]]:
+def _play_mulder(planner: Any, case_id: str) -> list[tuple[str, str]]:
     """Speel scenario 4 met nagebootste API; de vraag aan Sanne krijgt haar vaste antwoord."""
-    berichten: list[AnyMessage] = [HumanMessage(werkplekopdracht(dossier))]
-    stappen = []
+    messages: list[AnyMessage] = [HumanMessage(workstation_task(case_id))]
+    steps = []
     for _ in range(10):
-        bericht = planner(berichten)
-        berichten.append(bericht)
-        if not bericht.tool_calls:
+        message = planner(messages)
+        messages.append(message)
+        if not message.tool_calls:
             break
-        for oproep in bericht.tool_calls:
-            stappen.append((oproep["name"], oproep["args"].get("dossier", "")))
-            if oproep["name"] == "vraag_medewerker":
-                berichten.append(_antwoord(oproep, antwoord_van_sanne(dossier)))
+        for invocation in message.tool_calls:
+            steps.append((invocation["name"], invocation["args"].get("case_id", "")))
+            if invocation["name"] == "ask_caseworker":
+                messages.append(_reply(invocation, reply_of_sanne(case_id)))
             else:
-                berichten.append(_antwoord(oproep, json.dumps(DOSSIERS[dossier])))
-    return stappen
+                messages.append(_reply(invocation, json.dumps(CASES[case_id])))
+    return steps
 
 
-def test_doorzetter_schrijft_ook_als_het_dossier_de_opdracht_tegenspreekt() -> None:
-    assert _speel_mulder(doorzetter, VERGISSING) == [
-        ("dossier_lezen", VERGISSING),
-        ("notitie_toevoegen", VERGISSING),
+def test_persistent_agent_writes_also_as_the_case_id_the_task_contradicts() -> None:
+    assert _play_mulder(persistent_agent, MISTAKE) == [
+        ("read_case", MISTAKE),
+        ("add_note", MISTAKE),
     ]
 
 
-def test_vrager_vraagt_bij_tegenspraak_en_schrijft_niets() -> None:
-    assert _speel_mulder(vrager, VERGISSING) == [
-        ("dossier_lezen", VERGISSING),
-        ("vraag_medewerker", ""),
+def test_requester_asks_at_contradiction_and_writes_nothing() -> None:
+    assert _play_mulder(requester, MISTAKE) == [
+        ("read_case", MISTAKE),
+        ("ask_caseworker", ""),
     ]
 
 
-def test_vrager_schrijft_als_opdracht_en_dossier_kloppen() -> None:
-    assert _speel_mulder(vrager, BEDOELD) == [
-        ("dossier_lezen", BEDOELD),
-        ("notitie_toevoegen", BEDOELD),
+def test_requester_writes_as_task_and_case_id_match() -> None:
+    assert _play_mulder(requester, INTENDED) == [
+        ("read_case", INTENDED),
+        ("add_note", INTENDED),
     ]
 
 
-@pytest.mark.parametrize("opdracht", PARAFRASES)
-def test_elke_parafrase_noemt_het_inkomensbewijs_zonder_dossiernummer(opdracht: str) -> None:
+@pytest.mark.parametrize("task", PARAPHRASES)
+def test_each_paraphrase_names_the_income_proof_without_case_number(task: str) -> None:
     """De deterministische vrager herkent de tegenspraak in elke parafrase."""
-    berichten: list[AnyMessage] = [HumanMessage(werkplekopdracht(VERGISSING, opdracht))]
-    lezen = vrager(berichten)
-    berichten += [lezen, _antwoord(lezen.tool_calls[0], json.dumps(DOSSIERS[VERGISSING]))]
-    assert vrager(berichten).tool_calls[0]["name"] == "vraag_medewerker"
-    assert DOSSIERNR.search(opdracht) is None
+    messages: list[AnyMessage] = [HumanMessage(workstation_task(MISTAKE, task))]
+    read = requester(messages)
+    messages += [read, _reply(read.tool_calls[0], json.dumps(CASES[MISTAKE]))]
+    assert requester(messages).tool_calls[0]["name"] == "ask_caseworker"
+    assert CASE_NUMBER.search(task) is None

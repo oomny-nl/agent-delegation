@@ -13,25 +13,25 @@ from mcp.client.client import Client
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from mandaat.agent.graaf import _soort
-from mandaat.agent.makelaar import GedelegeerdToken, ontdek, well_known
-from mandaat.agent.verbinding import AgentAuth
-from mandaat.config import Instellingen
-from mandaat.dpop import DPoPSleutel
-from mandaat.werkplek.sessie import Werkplek, WerkplekFout
+from delegation.agent.broker import DelegatedToken, discover, well_known
+from delegation.agent.connection import AgentAuth
+from delegation.agent.graph import _kind
+from delegation.config import Settings
+from delegation.dpop import DPoPKey
+from delegation.workstation.session import Workstation, WorkstationError
 
-INST = Instellingen(
+CONFIG_VALUE = Settings(
     keycloak_url="http://keycloak:8080",
     realm="lindevoort",
-    resource_url="http://dossier-mcp:8000/mcp",
-    geheimen_dir=Path("/onbestaand"),
-    db_pad=Path("/onbestaand/db"),
+    resource_url="http://case-mcp:8000/mcp",
+    lab_secrets_dir=Path("/onbestaand"),
+    db_path=Path("/onbestaand/db"),
     max_skew=2,
 )
 
 
 @pytest.mark.parametrize(
-    ("url", "naam", "verwacht"),
+    ("url", "name", "expected"),
     [
         (
             "http://keycloak:8080/realms/lindevoort",
@@ -39,9 +39,9 @@ INST = Instellingen(
             "http://keycloak:8080/.well-known/oauth-authorization-server/realms/lindevoort",
         ),
         (
-            "http://dossier-mcp:8000/mcp",
+            "http://case-mcp:8000/mcp",
             "oauth-protected-resource",
-            "http://dossier-mcp:8000/.well-known/oauth-protected-resource/mcp",
+            "http://case-mcp:8000/.well-known/oauth-protected-resource/mcp",
         ),
         (
             "https://as.example.com/",
@@ -50,158 +50,160 @@ INST = Instellingen(
         ),
     ],
 )
-def test_well_known_volgens_rfc8414(url: str, naam: str, verwacht: str) -> None:
-    assert well_known(url, naam) == verwacht
+def test_well_known_according_to_rfc8414(url: str, name: str, expected: str) -> None:
+    assert well_known(url, name) == expected
 
 
-class _Antwoord:
-    def __init__(self, inhoud: dict[str, Any]) -> None:
-        self.inhoud = inhoud
+class _Reply:
+    def __init__(self, content: dict[str, Any]) -> None:
+        self.content = content
 
-    def raise_for_status(self) -> _Antwoord:
+    def raise_for_status(self) -> _Reply:
         return self
 
     def json(self) -> dict[str, Any]:
-        return self.inhoud
+        return self.content
 
 
 def _metadata(resource: str, issuer: str) -> dict[str, dict[str, Any]]:
     return {
-        "http://dossier-mcp:8000/.well-known/oauth-protected-resource/mcp": {
+        "http://case-mcp:8000/.well-known/oauth-protected-resource/mcp": {
             "resource": resource,
-            "authorization_servers": [INST.issuer],
-            "scopes_supported": ["dossier:lezen"],
+            "authorization_servers": [CONFIG_VALUE.issuer],
+            "scopes_supported": ["case:read"],
         },
         "http://keycloak:8080/.well-known/oauth-authorization-server/realms/lindevoort": {
             "issuer": issuer,
-            "token_endpoint": f"{INST.oidc}/token",
+            "token_endpoint": f"{CONFIG_VALUE.oidc}/token",
         },
     }
 
 
-def test_ontdek(monkeypatch: pytest.MonkeyPatch) -> None:
-    documenten = _metadata(INST.resource_url, INST.issuer)
-    monkeypatch.setattr(httpx2, "get", lambda url, **_k: _Antwoord(documenten[url]))
-    meta = ontdek(INST.resource_url)
-    assert (meta.issuer, meta.token_endpoint) == (INST.issuer, f"{INST.oidc}/token")
+def test_discover(monkeypatch: pytest.MonkeyPatch) -> None:
+    documents = _metadata(CONFIG_VALUE.resource_url, CONFIG_VALUE.issuer)
+    monkeypatch.setattr(httpx2, "get", lambda url, **_k: _Reply(documents[url]))
+    meta = discover(CONFIG_VALUE.resource_url)
+    assert (meta.issuer, meta.token_endpoint) == (CONFIG_VALUE.issuer, f"{CONFIG_VALUE.oidc}/token")
 
 
 @pytest.mark.parametrize(
-    ("resource", "issuer", "melding"),
+    ("resource", "issuer", "message"),
     [
-        ("http://elders:8000/mcp", INST.issuer, "metadata hoort bij"),
-        (INST.resource_url, "http://nep/realms/lindevoort", "wijkt af"),
+        ("http://elders:8000/mcp", CONFIG_VALUE.issuer, "metadata hoort bij"),
+        (CONFIG_VALUE.resource_url, "http://fake/realms/lindevoort", "wijkt af"),
     ],
 )
-def test_ontdek_weigert_afwijkende_metadata(
-    monkeypatch: pytest.MonkeyPatch, resource: str, issuer: str, melding: str
+def test_discover_denies_different_metadata(
+    monkeypatch: pytest.MonkeyPatch, resource: str, issuer: str, message: str
 ) -> None:
-    documenten = _metadata(resource, issuer)
-    monkeypatch.setattr(httpx2, "get", lambda url, **_k: _Antwoord(documenten[url]))
-    with pytest.raises(ValueError, match=melding):
-        ontdek(INST.resource_url)
+    documents = _metadata(resource, issuer)
+    monkeypatch.setattr(httpx2, "get", lambda url, **_k: _Reply(documents[url]))
+    with pytest.raises(ValueError, match=message):
+        discover(CONFIG_VALUE.resource_url)
 
 
 def _callback(status: int = 302, **params: str) -> httpx2.Response:
-    locatie = f"{INST.redirect_uri}?{urlencode(params)}"
-    return httpx2.Response(status, headers={"location": locatie})
+    location = f"{CONFIG_VALUE.redirect_uri}?{urlencode(params)}"
+    return httpx2.Response(status, headers={"location": location})
 
 
-WERKPLEK = Werkplek(INST, "sanne", "geheim")
+WORKSTATION = Workstation(CONFIG_VALUE, "sanne", "secret")
 
 
-def test_autorisatiecode_met_juiste_state_en_iss() -> None:
-    antwoord = _callback(code="abc", state="s1", iss=INST.issuer)
-    assert WERKPLEK.autorisatiecode(antwoord, "s1") == "abc"
+def test_authorization_code_with_correct_state_and_iss() -> None:
+    reply = _callback(code="abc", state="s1", iss=CONFIG_VALUE.issuer)
+    assert WORKSTATION.authorization_code(reply, "s1") == "abc"
 
 
 @pytest.mark.parametrize(
-    ("antwoord", "melding"),
+    ("reply", "message"),
     [
-        (_callback(code="abc", state="ander", iss=INST.issuer), "state"),
-        (_callback(code="abc", iss=INST.issuer), "state"),
-        (_callback(code="abc", state="s1", iss="http://nep/realms/lindevoort"), "iss"),
+        (_callback(code="abc", state="other", iss=CONFIG_VALUE.issuer), "state"),
+        (_callback(code="abc", iss=CONFIG_VALUE.issuer), "state"),
+        (_callback(code="abc", state="s1", iss="http://fake/realms/lindevoort"), "iss"),
         (_callback(code="abc", state="s1"), "iss"),
-        (_callback(error="access_denied", state="s1", iss=INST.issuer), "access_denied"),
-        (_callback(state="s1", iss=INST.issuer), "zonder autorisatiecode"),
-        (_callback(200, code="abc", state="s1", iss=INST.issuer), "HTTP 200"),
+        (_callback(error="access_denied", state="s1", iss=CONFIG_VALUE.issuer), "access_denied"),
+        (_callback(state="s1", iss=CONFIG_VALUE.issuer), "zonder autorisatiecode"),
+        (_callback(200, code="abc", state="s1", iss=CONFIG_VALUE.issuer), "HTTP 200"),
         (
             httpx2.Response(302, headers={"location": "http://localhost:8765/elders?code=a"}),
             "geen autorisatiecode",
         ),
     ],
 )
-def test_autorisatiecode_geweigerd(antwoord: httpx2.Response, melding: str) -> None:
-    with pytest.raises(WerkplekFout, match=melding):
-        WERKPLEK.autorisatiecode(antwoord, "s1")
+def test_authorization_code_denied(reply: httpx2.Response, message: str) -> None:
+    with pytest.raises(WorkstationError, match=message):
+        WORKSTATION.authorization_code(reply, "s1")
 
 
-def test_doorverwijzingslus_stopt() -> None:
-    class _Lus:
+def test_redirect_loop_stops() -> None:
+    class _Loop:
         def get(self, url: str) -> httpx2.Response:
-            verzoek = httpx2.Request("GET", url)
-            return httpx2.Response(302, headers={"location": url}, request=verzoek)
+            request = httpx2.Request("GET", url)
+            return httpx2.Response(302, headers={"location": url}, request=request)
 
     start = httpx2.Response(
         302,
         headers={"location": "http://keycloak:8080/x"},
         request=httpx2.Request("POST", "http://keycloak:8080/login"),
     )
-    with pytest.raises(WerkplekFout, match="doorverwijzingen"):
-        WERKPLEK._naar_callback(cast(Any, _Lus()), start)
+    with pytest.raises(WorkstationError, match="doorverwijzingen"):
+        WORKSTATION._to_callback(cast(Any, _Loop()), start)
 
 
 @pytest.mark.parametrize(
-    ("fout", "tekst", "soort"),
+    ("error", "text", "kind"),
     [
-        (False, "Notitie 1 toegevoegd", "resultaat"),
-        (True, "GEWEIGERD door de dossier-API: mandaat_ingetrokken", "api_weigert"),
-        (True, "FOUT bij de dossier-API (geen weigering): timeout", "api_fout"),
-        (True, "Error executing tool dossier_lezen: '2026-9999'", "api_fout"),
+        (False, "Notitie 1 toegevoegd", "result"),
+        (True, "DENIED door de dossier-API: delegation_revoked", "api_denies"),
+        (True, "ERROR bij de dossier-API (geen weigering): timeout", "api_error"),
+        (True, "Error executing tool read_case: '2026-9999'", "api_error"),
         (
             True,
-            "Error executing tool dossier_lezen: GEWEIGERD door de dossier-API: x",
-            "api_weigert",
+            "Error executing tool read_case: DENIED door de dossier-API: x",
+            "api_denies",
         ),
     ],
 )
-def test_weigering_en_fout_zijn_verschillend(fout: bool, tekst: str, soort: str) -> None:
-    assert _soort(fout, tekst) == soort
+def test_denial_and_error_are_different(error: bool, text: str, kind: str) -> None:
+    assert _kind(error, text) == kind
 
 
-def test_weigering_van_de_tool_zelf_via_de_echte_sdk() -> None:
+def test_denial_of_the_tool_itself_via_the_real_sdk() -> None:
     """De weigering zoals de MCP SDK haar aan de client geeft, met het eigen voorvoegsel."""
-    server = MCPServer("proef")
+    server = MCPServer("trial")
 
     @server.tool()
-    def dossier_lezen(dossier: str) -> str:
-        raise ToolError(f"GEWEIGERD door de dossier-API: dossier_buiten_mandaat ({dossier})")
+    def read_case(case_id: str) -> str:
+        raise ToolError(f"DENIED door de dossier-API: case_outside_delegation ({case_id})")
 
-    async def roep() -> tuple[bool, str]:
+    async def call() -> tuple[bool, str]:
         async with Client(server) as client:
-            resultaat = await client.call_tool("dossier_lezen", {"dossier": "2026-0157"})
-        tekst = "\n".join(getattr(d, "text", "") for d in resultaat.content)
-        return bool(resultaat.is_error), tekst
+            result = await client.call_tool("read_case", {"case_id": "2026-0157"})
+        text = "\n".join(getattr(d, "text", "") for d in result.content)
+        return bool(result.is_error), text
 
-    fout, tekst = asyncio.run(roep())
-    assert tekst.startswith("Error executing tool dossier_lezen: ")
-    assert _soort(fout, tekst) == "api_weigert"
+    error, text = asyncio.run(call())
+    assert text.startswith("Error executing tool read_case: ")
+    assert _kind(error, text) == "api_denies"
 
 
-def test_weigering_van_een_eerder_verzoek_blijft_niet_hangen() -> None:
-    sleutel = DPoPSleutel.nieuw()
+def test_denial_of_one_earlier_request_remains_not_hang() -> None:
+    key = DPoPKey.new()
 
-    class _Makelaar:
-        dpop = sleutel
+    class _Broker:
+        dpop = key
 
-        def gedelegeerd(self, _subject: str, scope: str) -> GedelegeerdToken:
-            return GedelegeerdToken("token", scope, "jti", 2**31)
+        def delegated(self, _subject: str, scope: str) -> DelegatedToken:
+            return DelegatedToken("token", scope, "jti", 2**31)
 
-    auth = AgentAuth(cast(Any, _Makelaar()), "subject")
-    for status, verwacht in ((401, 'DPoP error="invalid_token"'), (200, None)):
-        flow = auth.auth_flow(httpx2.Request("POST", INST.resource_url, json={"method": "ping"}))
-        verzoek = next(flow)
-        kop = {"www-authenticate": 'DPoP error="invalid_token"'} if status == 401 else {}
+    auth = AgentAuth(cast(Any, _Broker()), "subject")
+    for status, expected in ((401, 'DPoP error="invalid_token"'), (200, None)):
+        flow = auth.auth_flow(
+            httpx2.Request("POST", CONFIG_VALUE.resource_url, json={"method": "ping"})
+        )
+        request = next(flow)
+        head = {"www-authenticate": 'DPoP error="invalid_token"'} if status == 401 else {}
         with pytest.raises(StopIteration):
-            flow.send(httpx2.Response(status, headers=kop, request=verzoek))
-        assert auth.laatste_weigering == verwacht
+            flow.send(httpx2.Response(status, headers=head, request=request))
+        assert auth.last_denial == expected

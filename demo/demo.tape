@@ -1,4 +1,4 @@
-# Demo-opname met VHS (https://github.com/charmbracelet/vhs). Maak opnieuw met: make opname
+# Demo-opname met VHS (https://github.com/charmbracelet/vhs). Maak opnieuw met: make recording
 Output docs/beeld/demo.mp4
 
 Require docker
@@ -19,10 +19,10 @@ Enter
 Sleep 75s
 Show
 
-Type "# Keycloak en de dossier-API draaien (make up). Speel de scenario's af:"
+Type "# Keycloak en de dossier-API draaien. Speel de scenario's af."
 Enter
 Sleep 1s
-Type "make speel"
+Type "make play LANGUAGE=nl SHOW_TRACE=1"
 Sleep 600ms
 Enter
 Sleep 40s
