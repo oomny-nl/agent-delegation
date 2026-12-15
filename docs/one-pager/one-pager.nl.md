@@ -42,7 +42,7 @@ werkt via MCP op een dossier-API van een fictieve gemeente. In het tweede scenar
 demo een agent die een ingevoegde instructie uit een dossier volgt, en de grens houdt: Keycloak weigert het token
 voor een besluit, en de API weigert het dossier buiten het mandaat.
 
-55 integratietests tegen de echte keten. Een dreigingsmodel tegen de OWASP Top 10 for Agentic
+56 integratietests tegen de echte keten. Een dreigingsmodel tegen de OWASP Top 10 for Agentic
 Applications 2026 en de OWASP Non-Human Identities Top 10, met per risico de status en de tests. Een
 eerlijke paragraaf over wat dit niet oplost.
 
@@ -57,4 +57,4 @@ van persoonlijke tokens naar managed identities. Sinds 2026 bouw ik AI-agents me
 MCP. Het snijvlak is precies waar overheden nu staan: agents toelaten zonder de controle over
 toegang kwijt te raken.
 
-**Repo:** github.com/oomny-nl/agent-mandaat · **Site:** www.oomny.nl · **Mail:** michael@oomny.nl
+**Repo:** github.com/oomny-nl/agent-delegation · **Site:** www.oomny.nl · **Mail:** michael@oomny.nl

@@ -2,8 +2,11 @@
 
 [Nederlandse versie](README.nl.md)
 
+[Watch the local replay · 64 s](https://github.com/oomny-nl/identity-2027/blob/main/walkthroughs/agent-delegation.en.mp4)
+· [Read the transcript](https://github.com/oomny-nl/identity-2027/blob/main/walkthroughs/agent-delegation.en.json)
+
 `make demo` runs the live checks and prints an English summary. Use `make demo LANGUAGE=nl`
-for the full Dutch trace. The original recording below uses that trace.
+for the full Dutch trace. The original terminal recording uses that trace.
 
 ![A case assistant acts on behalf of a caseworker, within a bounded mandate](docs/beeld/kop.jpg)
 
@@ -23,7 +26,9 @@ a kill switch and every action is in an audit trail. Open standards (OAuth 2.0 T
 DPoP) on Keycloak, with a Microsoft Entra Agent ID variant in Terraform that was deployed to a lab
 tenant and measured on 19 October 2026 ([results](#keycloak-and-entra-side-by-side)).
 
-![Demo recording: allowed, refused outside the mandate, revoked and kill switch](docs/beeld/demo.gif)
+![Local outcomes in order · agent-delegation](walkthrough.en.gif)
+
+[Full terminal recording in Dutch](docs/beeld/demo.gif)
 
 Behind this repository are nearly eight years of identity work for the four largest Dutch
 municipalities: federation, SCIM provisioning and Keycloak as the successor to Azure AD B2C (API
@@ -350,7 +355,7 @@ without that role was not tried. West Europe refused a managed identity for the 
 | `src/mandaat/werkplek/` | Caseworker's workplace app: sign-in with PKCE and consent, mandate management |
 | `src/mandaat/bootstrap/` | Realm setup through the Admin REST API |
 | `entra/` | Terraform and token provider for Entra Agent ID |
-| `tests/` | 268 unit tests, 56 integration tests against the real stack |
+| `tests/` | 269 unit tests, 56 integration tests against the real stack |
 | `docs/` | Design, threat model, one-pager, measurement of scenario 4 |
 
 Quality gates: `ruff`, `ty`, `pytest`, gitleaks and `terraform validate` in CI. Versions are pinned

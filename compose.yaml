@@ -1,6 +1,6 @@
 # Lokale demoketen: Keycloak, inrichting, dossier-API (MCP) en, op verzoek, demo en tests.
 # Start alles met: make demo
-name: agent-mandaat
+name: agent-delegation
 
 x-omgeving: &omgeving
   KEYCLOAK_URL: http://keycloak:8080
@@ -13,7 +13,7 @@ x-omgeving: &omgeving
 
 x-app: &app
   build: .
-  image: agent-mandaat:lokaal
+  image: agent-delegation:lokaal
 
 services:
   keycloak:

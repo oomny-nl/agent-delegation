@@ -1,7 +1,7 @@
 # Ontwerp: AI-agent met eigen identiteit en gedelegeerd mandaat
 
 Status: vastgesteld 17-10-2026 (versie 4, na vijf reviewrondes); bijgewerkt 18-10-2026 naar de
-gebouwde stand (versie 5). Repo: `agent-mandaat`.
+gebouwde stand (versie 5). Repo: `agent-delegation`.
 Titel README en LinkedIn: "Identity voor AI-agents: gedelegeerde toegang, intrekking en audit".
 
 "Mandaat" is in deze repo een technische werkterm: de afgebakende bevoegdheid die een medewerker

@@ -1,7 +1,7 @@
 [project]
-name = "agent-mandaat"
+name = "agent-delegation"
 version = "0.1.0"
-description = "AI-agent met eigen identiteit, gedelegeerd mandaat per taak, intrekking en audit (Keycloak, MCP, LangGraph)"
+description = "Delegate one case to an AI agent and revoke its next tool call. Keycloak, OAuth token exchange, DPoP, MCP and Microsoft Entra Agent ID."
 readme = "README.md"
 license = "EUPL-1.2"
 authors = [{ name = "Michael Owen Meijer", email = "michael@oomny.nl" }]

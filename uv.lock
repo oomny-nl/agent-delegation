@@ -3,7 +3,7 @@ revision = 5
 requires-python = "==3.13.*"
 
 [[package]]
-name = "agent-mandaat"
+name = "agent-delegation"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

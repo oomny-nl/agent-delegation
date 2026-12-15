@@ -2,6 +2,9 @@
 
 [English version](README.md)
 
+[Bekijk de lokale proef · 64 s](https://github.com/oomny-nl/identity-2027/blob/main/walkthroughs/agent-delegation.nl.mp4)
+· [Lees de stappen](https://github.com/oomny-nl/identity-2027/blob/main/walkthroughs/agent-delegation.nl.json)
+
 Gebruik `make demo LANGUAGE=nl` voor de volledige Nederlandse demonstratie.
 
 ![Een dossierassistent werkt namens een medewerker, binnen een afgebakend mandaat](docs/beeld/kop.jpg)
@@ -22,7 +25,9 @@ elke actie staat in een auditspoor. Open standaarden (OAuth 2.0 Token Exchange, 
 met een Entra Agent ID-variant in Terraform die op 19-10-2026 in een lab-tenant is uitgerold en
 gemeten ([uitkomst](#keycloak-en-entra-naast-elkaar)).
 
-![Demo-opname: toegestaan, buiten mandaat geweigerd, ingetrokken en noodstop](docs/beeld/demo.gif)
+![De stappen van de lokale proef · agent-delegation](walkthrough.nl.gif)
+
+[Volledige terminalopname](docs/beeld/demo.gif)
 
 Achter deze repo zit bijna acht jaar identitywerk voor de vier grote gemeenten: federatie,
 SCIM-provisioning en Keycloak als opvolger van Azure AD B2C (API-toegang sinds oktober 2026 in
@@ -49,7 +54,7 @@ Nodig: Docker met Compose v2 en `make`. Alles draait lokaal, zonder API-sleutels
 kosten.
 
 ```bash
-make demo
+make demo LANGUAGE=nl
 ```
 
 Dat start Keycloak 26.8.2, richt de realm in, start de dossier-API en speelt vier scenario's af.
@@ -344,7 +349,7 @@ managed identity aan ("not accepting new customers"), dus de meting liep met
 | `src/mandaat/werkplek/` | Werkplek van de medewerker: login met PKCE en consent, mandaatbeheer |
 | `src/mandaat/bootstrap/` | Inrichting van de realm via de Admin REST API |
 | `entra/` | Terraform en tokenprovider voor Entra Agent ID |
-| `tests/` | 268 unittests, 56 integratietests tegen de echte keten |
+| `tests/` | 269 unittests, 56 integratietests tegen de echte keten |
 | `docs/` | Ontwerp, dreigingsmodel, one-pager, meting van scenario 4 |
 
 Kwaliteit: `ruff`, `ty`, `pytest`, gitleaks en `terraform validate` in CI. Versies zijn exact
