@@ -1,20 +1,14 @@
-# Delegated access for AI agents
+![Oomny · Agent delegation](assets/cover.en.svg)
 
-[Nederlandse versie](README.nl.md)
+# Can a caseworker delegate just one case?
 
-[Watch the local replay · 64 s](https://github.com/oomny-nl/identity-2027/blob/main/walkthroughs/agent-delegation.en.mp4)
-· [Read the transcript](https://github.com/oomny-nl/identity-2027/blob/main/walkthroughs/agent-delegation.en.json)
+[Nederlands](README.nl.md) · [All demos](https://github.com/oomny-nl/identity-2027)
 
-`make demo` runs the live checks and prints an English summary. Use `make demo LANGUAGE=nl`
-for the Dutch summary. Add `SHOW_TRACE=1` for the detailed Dutch trace with API identifiers.
-The archived terminal recording and original Dutch design notes use earlier names.
+Sanne delegates one case to the assistant. Watch the API refuse a request for a different file, then revoke access during the task.
 
-**Upgrading an existing lab?** The Python package is now `delegation`.
-The case API uses `/delegations`, the `task:` scope prefix and `delegation:manage`.
-Use `make integration` for integration tests and `make play` on an existing stack.
-Keep any prior audit evidence before running `make demo`, which resets the lab volumes.
+[Watch the summary · 64 s](https://github.com/oomny-nl/identity-2027/blob/main/walkthroughs/agent-delegation.en.mp4) · [Read the transcript](https://github.com/oomny-nl/identity-2027/blob/main/walkthroughs/agent-delegation.en.json)
 
-![A case assistant acts on behalf of a caseworker, within a bounded delegation](docs/beeld/kop.jpg)
+![Local outcomes in order · agent-delegation](walkthrough.en.gif)
 
 ## In one minute
 
@@ -31,8 +25,6 @@ next action fails.
 a kill switch and every action is in an audit trail. Open standards (OAuth 2.0 Token Exchange,
 DPoP) on Keycloak, with a Microsoft Entra Agent ID variant in Terraform that was deployed to a lab
 tenant and measured on 19 October 2026 ([results](#keycloak-and-entra-side-by-side)).
-
-![Local outcomes in order · agent-delegation](walkthrough.en.gif)
 
 [Full terminal recording in Dutch](docs/beeld/demo.gif)
 
@@ -55,6 +47,15 @@ it, and gets nowhere. The demo simulates that hijack with a deterministic planne
 follows such an instruction, so the attack is identical in every run and in CI.
 
 ## Run it
+
+`make demo` runs the live checks and prints an English summary. Use `make demo LANGUAGE=nl`
+for the Dutch summary. Add `SHOW_TRACE=1` for the detailed Dutch trace with API identifiers.
+The archived terminal recording and original Dutch design notes use earlier names.
+
+**Upgrading an existing lab?** The Python package is now `delegation`.
+The case API uses `/delegations`, the `task:` scope prefix and `delegation:manage`.
+Use `make integration` for integration tests and `make play` on an existing stack.
+Keep any prior audit evidence before running `make demo`, which resets the lab volumes.
 
 You need Docker with Compose v2 and `make`. Everything runs locally, without API keys and without
 cost.

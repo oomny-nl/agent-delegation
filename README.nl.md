@@ -1,20 +1,14 @@
-# Identiteitsbeheer voor AI-agents: gedelegeerde toegang, intrekking en audit
+![Oomny · Agentmandaat](assets/cover.nl.svg)
 
-[English version](README.md)
+# Kan een medewerker een mandaat beperken tot één dossier?
 
-[Bekijk de lokale proef · 64 s](https://github.com/oomny-nl/identity-2027/blob/main/walkthroughs/agent-delegation.nl.mp4)
-· [Lees de stappen](https://github.com/oomny-nl/identity-2027/blob/main/walkthroughs/agent-delegation.nl.json)
+[English](README.md) · [Alle demo’s](https://github.com/oomny-nl/identity-2027/blob/main/README.nl.md)
 
-Gebruik `make demo LANGUAGE=nl` voor de Nederlandse samenvatting. Met
-`make demo LANGUAGE=nl SHOW_TRACE=1` zie je ook de technische uitvoer.
-De oudere terminalopname en ontwerpdocumenten gebruiken de oorspronkelijke benamingen.
+Sanne geeft de assistent een mandaat voor één dossier. Bekijk wat er gebeurt bij een ander dossier en bij intrekking tijdens de taak.
 
-**Een bestaande demo bijwerken?** Het Python-pakket heet nu `delegation`.
-De dossier-API gebruikt `/delegations`, het voorvoegsel `task:` en `delegation:manage`.
-Gebruik `make integration` voor integratietests en `make play` in een draaiende omgeving.
-Bewaar eerdere logboeken voordat je `make demo` uitvoert. Die opdracht wist de demovolumes.
+[Bekijk de samenvatting · 64 s](https://github.com/oomny-nl/identity-2027/blob/main/walkthroughs/agent-delegation.nl.mp4) · [Lees de stappen](https://github.com/oomny-nl/identity-2027/blob/main/walkthroughs/agent-delegation.nl.json)
 
-![Een dossierassistent werkt namens een medewerker, binnen een afgebakend mandaat](docs/beeld/kop.jpg)
+![De stappen van de lokale proef · agent-delegation](walkthrough.nl.gif)
 
 ## In één minuut
 
@@ -31,8 +25,6 @@ volgende actie.
 elke actie staat in een auditspoor. Open standaarden (OAuth 2.0 Token Exchange, DPoP) op Keycloak,
 met een Entra Agent ID-variant in Terraform die op 19-10-2026 in een lab-tenant is uitgerold en
 gemeten ([uitkomst](#keycloak-en-entra-naast-elkaar)).
-
-![De stappen van de lokale proef · agent-delegation](walkthrough.nl.gif)
 
 [Volledige terminalopname](docs/beeld/demo.gif)
 
@@ -56,6 +48,15 @@ De demo simuleert die kaping met een deterministische planner die zo'n instructi
 dan is de aanval in elke run en in CI hetzelfde.
 
 ## Zelf draaien
+
+Gebruik `make demo LANGUAGE=nl` voor de Nederlandse samenvatting. Met
+`make demo LANGUAGE=nl SHOW_TRACE=1` zie je ook de technische uitvoer.
+De oudere terminalopname en ontwerpdocumenten gebruiken de oorspronkelijke benamingen.
+
+**Een bestaande demo bijwerken?** Het Python-pakket heet nu `delegation`.
+De dossier-API gebruikt `/delegations`, het voorvoegsel `task:` en `delegation:manage`.
+Gebruik `make integration` voor integratietests en `make play` in een draaiende omgeving.
+Bewaar eerdere logboeken voordat je `make demo` uitvoert. Die opdracht wist de demovolumes.
 
 Nodig: Docker met Compose v2 en `make`. Alles draait lokaal, zonder API-sleutels en zonder
 kosten.
