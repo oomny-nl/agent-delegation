@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" viewBox="0 0 44 48" width="40" height="44" fill="#17436d">
+<path fill-rule="evenodd" d="M1 45V19l11-7v33zm4-20h3v6H5zm0 10h3v6H5z
+ M32 45V12l11 7v26zm4-20h3v6h-3zm0 10h3v6h-3z
+ M14 45V12l8-10 8 10v33H14zm5 0h6V34a3 3 0 0 0-6 0z"/>
+<circle cx="22" cy="18" r="5.4" fill="white"/>
+<path d="M22 14v4l3 2" fill="none" stroke="#17436d" stroke-width="1.8"/>
+</svg>

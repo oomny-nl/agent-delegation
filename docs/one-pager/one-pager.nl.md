@@ -5,11 +5,7 @@ lang: nl
 
 # Identity voor AI-agents
 
-![](../beeld/kop.jpg){.kop}
-
 **Gedelegeerde toegang, intrekking en audit voor een AI-agent bij de overheid.**
-
-Michael Owen Meijer, Oomny B.V. · senior identity-architect en AI-engineer voor overheid en cloud
 
 ## Het probleem
 
@@ -49,7 +45,7 @@ eerlijke paragraaf over wat dit niet oplost.
 Keycloak 26.8 (open source) en Microsoft Entra Agent ID naast elkaar, met Terraform voor de
 Entra-kant (op 19-10-2026 in een lab-tenant uitgerold en end-to-end gemeten).
 
-## Waarom van mij
+## Over de maker · Michael Owen Meijer
 
 Identity en security sinds 2011, bijna acht jaar voor de vier grote gemeenten: federatie, Entra ID,
 Keycloak als opvolger van Azure AD B2C (API-toegang sinds oktober 2026 in productie) en de overstap
@@ -57,4 +53,5 @@ van persoonlijke tokens naar managed identities. Sinds 2026 bouw ik AI-agents me
 MCP. Het snijvlak is precies waar overheden nu staan: agents toelaten zonder de controle over
 toegang kwijt te raken.
 
-**Repo:** github.com/oomny-nl/agent-delegation · **Site:** www.oomny.nl · **Mail:** michael@oomny.nl
+[Broncode](https://github.com/oomny-nl/agent-delegation) · [Website](https://www.oomny.nl)
+· [Contact](mailto:michael@oomny.nl)

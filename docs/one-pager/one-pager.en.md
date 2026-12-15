@@ -5,11 +5,7 @@ lang: en
 
 # Identity for AI agents
 
-![](../beeld/kop.jpg){.kop}
-
 **Delegated access, revocation and audit for an AI agent in government.**
-
-Michael Owen Meijer, Oomny B.V. · senior identity architect and AI engineer for government and cloud
 
 ## The problem
 
@@ -49,7 +45,7 @@ risk. An honest section on what this does not solve.
 Keycloak 26.8 (open source) and Microsoft Entra Agent ID side by side, with Terraform for Entra
 (deployed to a lab tenant and measured end to end on 19 October 2026).
 
-## Why me
+## About the author · Michael Owen Meijer
 
 Identity and security since 2011, nearly eight years for the four largest Dutch municipalities:
 federation, Entra ID, Keycloak as the successor to Azure AD B2C (API access in production since
@@ -57,4 +53,5 @@ October 2026) and the move from personal access tokens to managed identities. Si
 building AI agents with tool calling and MCP. That intersection is exactly where public
 organizations are now: admitting agents without losing control over access.
 
-**Repo:** github.com/oomny-nl/agent-delegation · **Site:** www.oomny.nl · **Mail:** michael@oomny.nl
+[Source code](https://github.com/oomny-nl/agent-delegation) · [Website](https://www.oomny.nl)
+· [Contact](mailto:michael@oomny.nl)

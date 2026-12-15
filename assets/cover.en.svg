@@ -1,25 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="252" viewBox="0 0 1200 252" role="img" aria-labelledby="title">
-<title id="title">OOMNY    /    LINDEVOORT · Agent delegation</title>
-<defs>
-<g id="tree"><path d="M0 0v-64" stroke="#092e39" stroke-width="6"/><path d="M-1-12C-36-16-18-79 0-84C18-80 32-19-1-12" fill="#25877e"/><path d="M0 0v-58m-10 15 10 12 9-9" stroke="#0a4850" stroke-width="3" fill="none"/></g>
-</defs>
-<path fill="#073542" d="M0 0h1200v252H0z"/>
-<circle cx="980" cy="117" r="95" fill="#ffb365"/>
-<path d="M610 192Q685 75 811 130T1040 89Q1145 47 1200 72V218H605Z" fill="#226167"/>
-<path d="M677 69q10-2 17 7 3-10 15-12m33-17q9 0 13 6 4-9 13-9m-57 43q7-1 12 6 3-7 11-9" stroke="#d7efe5" stroke-width="3" fill="none"/>
-<path d="M612 210V153l35 -32 35 32V210Z" fill="#62a7a5" stroke="#0a3842" stroke-width="3"/><path d="M620 163h12v17h-12z" fill="#ffe6ad"/><path d="M638 163h12v17h-12z" fill="#103e47"/><path d="M656 163h12v17h-12z" fill="#ffe6ad"/><path d="M675 210V124h9v-10h8v-10h8v-10h18v10h8v10h8v10h9V210Z" fill="#b7d6c6" stroke="#0a3842" stroke-width="3"/><path d="M683 134h11.333333333333332v17h-11.333333333333332z" fill="#103e47"/><path d="M683 163h11.333333333333332v17h-11.333333333333332z" fill="#ffe6ad"/><path d="M700.3333333333334 134h11.333333333333332v17h-11.333333333333332z" fill="#103e47"/><path d="M700.3333333333334 163h11.333333333333332v17h-11.333333333333332z" fill="#103e47"/><path d="M717.6666666666666 134h11.333333333333332v17h-11.333333333333332z" fill="#103e47"/><path d="M717.6666666666666 163h11.333333333333332v17h-11.333333333333332z" fill="#ffe6ad"/><path d="M740 210V138l34 -32 34 32V210Z" fill="#f8b575" stroke="#0a3842" stroke-width="3"/><path d="M748 148h11.333333333333332v17h-11.333333333333332z" fill="#ffe6ad"/><path d="M748 177h11.333333333333332v17h-11.333333333333332z" fill="#ffe6ad"/><path d="M765.3333333333334 148h11.333333333333332v17h-11.333333333333332z" fill="#103e47"/><path d="M765.3333333333334 177h11.333333333333332v17h-11.333333333333332z" fill="#103e47"/><path d="M782.6666666666666 148h11.333333333333332v17h-11.333333333333332z" fill="#ffe6ad"/><path d="M782.6666666666666 177h11.333333333333332v17h-11.333333333333332z" fill="#ffe6ad"/><path d="M806 210V101h9v-10h8v-10h8v-10h10v10h8v10h8v10h9V210Z" fill="#f7d29d" stroke="#0a3842" stroke-width="3"/><path d="M814 111h8.666666666666666v17h-8.666666666666666z" fill="#103e47"/><path d="M814 140h8.666666666666666v17h-8.666666666666666z" fill="#ffe6ad"/><path d="M814 169h8.666666666666666v17h-8.666666666666666z" fill="#ffe6ad"/><path d="M828.6666666666666 111h8.666666666666666v17h-8.666666666666666z" fill="#103e47"/><path d="M828.6666666666666 140h8.666666666666666v17h-8.666666666666666z" fill="#103e47"/><path d="M828.6666666666666 169h8.666666666666666v17h-8.666666666666666z" fill="#103e47"/><path d="M843.3333333333334 111h8.666666666666666v17h-8.666666666666666z" fill="#103e47"/><path d="M843.3333333333334 140h8.666666666666666v17h-8.666666666666666z" fill="#ffe6ad"/><path d="M843.3333333333334 169h8.666666666666666v17h-8.666666666666666z" fill="#ffe6ad"/><path d="M965 210V133h9v-10h8v-10h8v-10h17v10h8v10h8v10h9V210Z" fill="#86bbb1" stroke="#0a3842" stroke-width="3"/><path d="M973 143h11v17h-11z" fill="#ffe6ad"/><path d="M973 172h11v17h-11z" fill="#ffe6ad"/><path d="M990 143h11v17h-11z" fill="#103e47"/><path d="M990 172h11v17h-11z" fill="#103e47"/><path d="M1007 143h11v17h-11z" fill="#ffe6ad"/><path d="M1007 172h11v17h-11z" fill="#ffe6ad"/><path d="M1031 210V109l36.5 -32 36.5 32V210Z" fill="#ffb16e" stroke="#0a3842" stroke-width="3"/><path d="M1039 119h13v17h-13z" fill="#103e47"/><path d="M1039 148h13v17h-13z" fill="#ffe6ad"/><path d="M1039 177h13v17h-13z" fill="#ffe6ad"/><path d="M1058 119h13v17h-13z" fill="#103e47"/><path d="M1058 148h13v17h-13z" fill="#103e47"/><path d="M1058 177h13v17h-13z" fill="#103e47"/><path d="M1077 119h13v17h-13z" fill="#103e47"/><path d="M1077 148h13v17h-13z" fill="#ffe6ad"/><path d="M1077 177h13v17h-13z" fill="#ffe6ad"/><path d="M1102 210V132h9v-10h8v-10h8v-10h16v10h8v10h8v10h9V210Z" fill="#c7dfce" stroke="#0a3842" stroke-width="3"/><path d="M1110 142h10.666666666666668v17h-10.666666666666668z" fill="#ffe6ad"/><path d="M1110 171h10.666666666666668v17h-10.666666666666668z" fill="#ffe6ad"/><path d="M1126.6666666666667 142h10.666666666666668v17h-10.666666666666668z" fill="#103e47"/><path d="M1126.6666666666667 171h10.666666666666668v17h-10.666666666666668z" fill="#103e47"/><path d="M1143.3333333333333 142h10.666666666666668v17h-10.666666666666668z" fill="#ffe6ad"/><path d="M1143.3333333333333 171h10.666666666666668v17h-10.666666666666668z" fill="#ffe6ad"/><path d="M1166 210V97l35 -32 35 32V210Z" fill="#68a9a7" stroke="#0a3842" stroke-width="3"/><path d="M1174 107h12v17h-12z" fill="#103e47"/><path d="M1174 136h12v17h-12z" fill="#ffe6ad"/><path d="M1174 165h12v17h-12z" fill="#ffe6ad"/><path d="M1192 107h12v17h-12z" fill="#103e47"/><path d="M1192 136h12v17h-12z" fill="#103e47"/><path d="M1192 165h12v17h-12z" fill="#103e47"/><path d="M1210 107h12v17h-12z" fill="#103e47"/><path d="M1210 136h12v17h-12z" fill="#ffe6ad"/><path d="M1210 165h12v17h-12z" fill="#ffe6ad"/>
-<g stroke="#0a3842" stroke-width="3">
-<path fill="#95c7b9" d="M892 147V79h48v68Z"/>
-<path fill="#ecf1d8" d="M886 79h60l-10-12-5-15h-31l-4 15z"/>
-<path fill="#49a394" d="M903 52l13-39 13 39Z"/>
-<path fill="#fff3cd" d="M855 209v-69h122v69zM843 140l73-36 73 36z"/>
-<path d="M862 158h107m-101 0v48m19-48v48m19-48v48m20 0v-48m19 48v-48m19 48v-48" stroke-width="8"/>
-<circle cx="916" cy="95" r="12" fill="#ffe4a0"/><path fill="none" d="M916 87v8l6 3"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="232" viewBox="0 0 1200 232"
+     role="img" aria-labelledby="name" lang="en">
+<title id="name">Lindevoort · Fictional municipality · Agent delegation</title>
+<rect width="1200" height="232" fill="white"/>
+<g transform="translate(40 18) scale(1.38)" fill="#17436d">
+<path fill-rule="evenodd" d="M1 45V19l11-7v33zm4-20h3v6H5zm0 10h3v6H5z
+ M32 45V12l11 7v26zm4-20h3v6h-3zm0 10h3v6h-3z
+ M14 45V12l8-10 8 10v33H14zm5 0h6V34a3 3 0 0 0-6 0z"/>
+<circle cx="22" cy="18" r="5.4" fill="white"/>
+<path d="M22 14v4l3 2" fill="none" stroke="#17436d" stroke-width="1.8"/>
 </g>
-<use href="#tree" x="633" y="207"/><use href="#tree" x="769" y="213"/><use href="#tree" x="1009" y="209"/><use href="#tree" x="1154" y="213"/>
-<path d="M548 208h652v44H548Z" fill="#073542"/>
-<path stroke="#66b8af" stroke-width="3" d="M574 209h626M640 223h84m20 0h62m28 0h68m79 0h79m41 0h76m-492 15h65m40 0h48m50 0h96m91 0h88"/>
-<path stroke="#ffd19b" stroke-width="3" d="M752 214h27m108 2h60m-35 7h48m-81 8h55m-26 13h29m103-27h41m-51 14h41"/>
-<text x="54" y="87" fill="#93ded0" font-family="Arial, sans-serif" font-weight="700" font-size="24" letter-spacing="3">OOMNY    /    LINDEVOORT</text>
-<text x="51" y="159" fill="#fffaf0" font-family="Georgia, serif" font-size="49">Agent delegation</text>
+<g font-family="Arial, Helvetica, sans-serif">
+  <text x="116" y="67" font-size="46" font-weight="700" letter-spacing="-1" fill="#17436d">Lindevoort</text>
+  <path d="M383 31v42" stroke="#bccfdd" stroke-width="2"/>
+  <text x="407" y="63" font-size="32" fill="#294965">Fictional municipality</text>
+  <text x="1156" y="62" text-anchor="end" font-size="30" fill="#425969">IAM 2027</text>
+  <path d="M0 104H1140Q1200 104 1200 164V232H0Z" fill="#17436d"/>
+  <text x="42" y="187" font-size="56" font-weight="700" fill="white">Agent delegation</text>
+</g>
 </svg>

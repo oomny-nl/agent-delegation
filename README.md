@@ -1,4 +1,4 @@
-![Oomny · Agent delegation](assets/cover.en.svg)
+![Lindevoort · Agent delegation](assets/cover.en.svg)
 
 # Can a caseworker delegate just one case?
 

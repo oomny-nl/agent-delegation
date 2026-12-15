@@ -1,4 +1,4 @@
-![Oomny · Agentmandaat](assets/cover.nl.svg)
+![Lindevoort · Agentmandaat](assets/cover.nl.svg)
 
 # Kan een medewerker een mandaat beperken tot één dossier?
 

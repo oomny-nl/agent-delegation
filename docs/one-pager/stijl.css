@@ -1,15 +1,38 @@
-@page { size: A4; margin: 15mm 17mm 13mm 17mm; }
-html { font-family: "IBM Plex Sans", "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 9.4pt; line-height: 1.36; color: #14191F; }
+@page { size: A4; margin: 14mm 17mm; }
+html {
+  font: 9.6pt/1.36 Arial, Helvetica, sans-serif;
+  color: #172b3b;
+}
 body { margin: 0; }
-h1 { font-family: "IBM Plex Serif", Georgia, serif; font-weight: 500; font-size: 22pt; color: #0F4C5C; margin: 0 0 2mm 0; }
-h1 + p { margin-top: 0; }
-h2 { font-size: 10.5pt; font-weight: 600; color: #0F4C5C; margin: 4.5mm 0 1.2mm 0; padding-top: 2mm; border-top: 0.5pt solid #CDD4DB; }
-p { margin: 0 0 2mm 0; }
-ul { margin: 0 0 2mm 0; padding-left: 4.5mm; }
-li { margin-bottom: 1.2mm; }
-strong { font-weight: 600; }
-code { font-family: Menlo, monospace; font-size: 8.8pt; }
-a { color: #0F4C5C; text-decoration: none; }
-img.kop { width: 100%; height: 30mm; object-fit: cover; margin: 1mm 0 3mm 0; }
-figure { margin: 0; }
-figcaption { display: none; }
+body::before {
+  content: "Lindevoort    /    Fictional municipality";
+  display: block;
+  background: url("tower.svg") no-repeat left center / 8mm auto;
+  padding: 2mm 0 2mm 11mm;
+  margin-bottom: 3mm;
+  font-size: 12pt;
+  color: #17436d;
+}
+html:lang(nl) body::before { content: "Lindevoort    /    Fictieve gemeente"; }
+h1 {
+  background: #17436d;
+  color: white;
+  border-top-right-radius: 7mm;
+  padding: 3mm 4mm;
+  margin: 0 0 3mm;
+  font-size: 18pt;
+}
+h2 {
+  font-size: 12pt;
+  color: #17436d;
+  margin: 3mm 0 1.2mm;
+  border-top: 0.6pt solid #bdd2e2;
+  padding-top: 2mm;
+}
+p { margin: 0 0 2mm; }
+ul { padding-left: 5mm; margin: 0 0 2mm; }
+li { margin-bottom: 1mm; }
+li::marker { color: #005f92; }
+code { font: 8.8pt Menlo, monospace; }
+a { color: #005f92; text-decoration: underline; }
+body > p:last-child { background: #eef5fa; padding: 2mm 3mm; }
