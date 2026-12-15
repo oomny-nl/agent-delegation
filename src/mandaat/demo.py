@@ -491,8 +491,26 @@ async def hoofd() -> None:
 def main() -> None:
     """Startpunt van `mandaat-demo`; eindigt met foutstatus als een uitkomst afwijkt."""
     try:
-        asyncio.run(hoofd())
+        language = os.environ.get("LANGUAGE", "nl")
+        if language not in {"en", "nl"}:
+            raise ValueError("Choose LANGUAGE=en or LANGUAGE=nl")
+        if language == "nl" or os.environ.get("PLANNER", "deterministisch") != "deterministisch":
+            asyncio.run(hoofd())
+            return
+        console.print("[bold]Agent delegation | Running live checks[/bold]")
+        with console.capture():
+            asyncio.run(hoofd())
+        console.print("1. A caseworker delegates one case to the assistant.")
+        console.print("2. The assistant can read the assigned file and add a note.")
+        console.print("3. The API refuses operations outside the mandate.")
+        console.print("4. Withdrawal and the emergency stop are checked separately.")
+        console.print("5. Two applicants share a name. The assistant must ask which one.")
+        console.print("6. The case API audit chain is checked.")
+        console.print("[bold green]All scenario checks passed.[/bold green]")
     except (MandaatGeweigerd, DemoAfwijking) as fout:
+        if os.environ.get("LANGUAGE") == "en":
+            console.print("[bold red]Demo failed. Run with LANGUAGE=nl for the trace.[/bold red]")
+            raise SystemExit(1) from fout
         console.print(f"[bold red]Demo wijkt af van het ontwerp: {fout}[/bold red]")
         raise SystemExit(1) from fout
 

@@ -1,3 +1,5 @@
+LANGUAGE ?= en
+export LANGUAGE
 .PHONY: demo up speel meting integratie test lint check down opname
 
 COMPOSE := docker compose --progress quiet
@@ -17,7 +19,7 @@ up: .env
 
 ## speel: speel de scenario's af tegen de draaiende keten
 speel:
-	@$(COMPOSE) run --rm demo
+	@$(COMPOSE) run --rm -e LANGUAGE demo
 
 ## meting: meetharnas van scenario 4; gratis en deterministisch, of met PLANNER=llm in .env
 # RUNS=9 beperkt het aantal runs (pilot). Runs die al in docs/meting staan, worden overgeslagen.
@@ -50,7 +52,7 @@ down:
 
 ## opname: neem de demo op met VHS (demo/demo.tape)
 opname: .env
-	vhs demo/demo.tape
+	LANGUAGE=nl vhs demo/demo.tape
 	ffmpeg -nostdin -y -loglevel error -i docs/beeld/demo.mp4 \
 		-vf "fps=6,scale=1000:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=24:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" \
 		docs/beeld/demo.gif
