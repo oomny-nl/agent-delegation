@@ -2,13 +2,13 @@
 
 # Can a caseworker delegate just one case?
 
-[Nederlands](README.nl.md) · [All demos](https://github.com/oomny-nl/identity-2027)
+[Nederlands](README.nl.md) · [All demos](https://github.com/oomny-nl)
 
 Sanne delegates one case to the assistant. Watch the API refuse a request for a different file, then revoke access during the task.
 
-[Watch the summary · 64 s](https://github.com/oomny-nl/identity-2027/blob/main/walkthroughs/agent-delegation.en.mp4) · [Read the transcript](https://github.com/oomny-nl/identity-2027/blob/main/walkthroughs/agent-delegation.en.json)
+[Watch the summary · 64 s](walkthroughs/agent-delegation.en.mp4) · [Read the transcript](walkthroughs/agent-delegation.en.md)
 
-![Local outcomes in order · agent-delegation](walkthrough.en.gif)
+[![Local outcomes in order · agent-delegation](walkthrough.en.gif)](walkthroughs/agent-delegation.en.mp4)
 
 ## In one minute
 
@@ -31,7 +31,7 @@ tenant and measured on 19 October 2026 ([results](#keycloak-and-entra-side-by-si
 Behind this repository are nearly eight years of identity work for the four largest Dutch
 municipalities: federation, SCIM provisioning and Keycloak as the successor to Azure AD B2C (API
 access in production since October 2026). Michael Owen Meijer ([Oomny B.V.](https://www.oomny.nl))
-extends that work to AI agents in [three demos](https://github.com/oomny-nl).
+extends that work to AI agents in [three agent demos](https://github.com/oomny-nl).
 
 ## The scenario
 

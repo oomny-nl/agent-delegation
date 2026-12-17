@@ -2,13 +2,13 @@
 
 # Kan een medewerker een mandaat beperken tot één dossier?
 
-[English](README.md) · [Alle demo’s](https://github.com/oomny-nl/identity-2027/blob/main/README.nl.md)
+[English](README.md) · [Alle demo’s](https://github.com/oomny-nl/.github/blob/main/profile/README.nl.md)
 
 Sanne geeft de assistent een mandaat voor één dossier. Bekijk wat er gebeurt bij een ander dossier en bij intrekking tijdens de taak.
 
-[Bekijk de samenvatting · 64 s](https://github.com/oomny-nl/identity-2027/blob/main/walkthroughs/agent-delegation.nl.mp4) · [Lees de stappen](https://github.com/oomny-nl/identity-2027/blob/main/walkthroughs/agent-delegation.nl.json)
+[Bekijk de samenvatting · 64 s](walkthroughs/agent-delegation.nl.mp4) · [Lees de stappen](walkthroughs/agent-delegation.nl.md)
 
-![De stappen van de lokale proef · agent-delegation](walkthrough.nl.gif)
+[![De stappen van de lokale proef · agent-delegation](walkthrough.nl.gif)](walkthroughs/agent-delegation.nl.mp4)
 
 ## In één minuut
 
@@ -30,8 +30,8 @@ gemeten ([uitkomst](#keycloak-en-entra-naast-elkaar)).
 
 Achter deze repo zit bijna acht jaar identitywerk voor de vier grote gemeenten: federatie,
 SCIM-provisioning en Keycloak als opvolger van Azure AD B2C (API-toegang sinds oktober 2026 in
-productie). Michael Owen Meijer ([Oomny B.V.](https://www.oomny.nl)) trekt dat werk in [drie
-demo's](https://github.com/oomny-nl) door naar AI-agents.
+productie). Michael Owen Meijer ([Oomny B.V.](https://www.oomny.nl)) trekt dat werk door naar
+[drie demo’s over AI-agents](https://github.com/oomny-nl/.github/blob/main/profile/README.nl.md).
 
 ## Het scenario
 
