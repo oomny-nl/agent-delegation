@@ -8,19 +8,19 @@ authors = [{ name = "Michael Owen Meijer", email = "michael@oomny.nl" }]
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "mcp==2.3.0",
-    "httpx2==2.16.0",
-    "langgraph==1.2.19",
-    "langchain-core==1.7.4",
+    "httpx2==2.18.1",
+    "langgraph==1.3.3",
+    "langchain-core==1.9.4",
     "pyjwt[crypto]==2.15.1",
-    "cryptography==50.0.2",
+    "cryptography==51.0.1",
     "starlette==1.10.0",
-    "uvicorn==0.54.0",
-    "pydantic==2.14.2",
+    "uvicorn==0.57.0",
+    "pydantic==2.14.4",
     "rich==15.0.0",
 ]
 
 [project.optional-dependencies]
-llm = ["langchain-openai==1.7.3"]
+llm = ["langchain-openai==1.8.9"]
 
 [project.scripts]
 delegation-server = "delegation.server.app:main"
@@ -31,8 +31,8 @@ delegation-measurement = "delegation.measurement:main"
 [dependency-groups]
 dev = [
     "pytest==9.2.0",
-    "ruff==0.17.3",
-    "ty==0.0.97",
+    "ruff==0.17.7",
+    "ty==1.4.0",
 ]
 
 [build-system]
