@@ -22,8 +22,9 @@ import httpx2
 from delegation.config import Settings
 from delegation.lab_secrets import LabSecrets
 
-TOOL_SCOPES = ("case:read", "note:write", "decision:make")
-AGENT_SCOPES = ("case:read", "note:write")
+AGENT_SCOPES = ("case:read", "note:write", "case:handover", "policy:check")
+# De tweede agent leest alleen. Zonder `case:handover` en `policy:check` kan hij niet doorgeven.
+CHECKER_SCOPES = ("case:read",)
 TOKEN_LIFETIME_AGENT_S = 60
 MARKER = "realm-ingericht"
 
@@ -41,7 +42,7 @@ def _verify(reply: httpx2.Response, step: str) -> httpx2.Response:
     if reply.status_code >= 400:
         raise BootstrapError(
             f"{step}: HTTP {reply.status_code} {reply.text[:300]}. "
-            "Controleer of Keycloak 26.8.2 draait met de features uit compose.yaml."
+            "Controleer of Keycloak 26.8.3 draait met de features uit compose.yaml."
         )
     return reply
 
@@ -138,12 +139,16 @@ def create_scopes(admin: httpx2.Client, cfg: Settings) -> dict[str, str]:
         "note:write": "Notities in dossiers schrijven",
         "decision:make": "Besluiten vastleggen",
         "delegation:manage": "Mandaten voor de dossierassistent beheren",
+        "delegation:handover": "De assistent dit dossier aan een tweede agent laten voorleggen",
+        "case:handover": "Een dossier aan een tweede agent voorleggen",
+        "policy:check": "De beleidstoetser om een toets vragen",
     }
     for name, explanation in text.items():
         attributes = {"include.in.token.scope": "true", "display.on.consent.screen": "true"}
         attributes["consent.screen.text"] = explanation
         body = {"name": name, "protocol": "openid-connect", "attributes": attributes}
-        body["protocolMappers"] = [_audience_mapper(cfg.resource_url)]
+        receiver = cfg.checker_id if name == "policy:check" else cfg.resource_url
+        body["protocolMappers"] = [_audience_mapper(receiver)]
         _verify(admin.post(base, json=body), f"scope {name}")
     task = {
         "name": "task",
@@ -175,9 +180,8 @@ def create_scopes(admin: httpx2.Client, cfg: Settings) -> dict[str, str]:
     _verify(admin.post(base, json=task), "scope taak")
     all = {s["name"]: s for s in _verify(admin.get(base), "scopes lezen").json()}
     delegation = all["delegation:client"]
-    delegation.setdefault("attributes", {})["consent.screen.text"] = (
-        "De dossierassistent namens u laten handelen"
-    )
+    # Keycloak vult de naam van de agent in: het scherm noemt dus altijd de juiste agent.
+    delegation.setdefault("attributes", {})["consent.screen.text"] = "{0} namens u laten handelen"
     _verify(admin.put(f"{base}/{delegation['id']}", json=delegation), "consenttekst delegatie")
     return {name: s["id"] for name, s in all.items()}
 
@@ -193,10 +197,35 @@ def _link_scopes(admin: httpx2.Client, path: str, scopes: dict[str, str], names:
         _verify(admin.put(f"{path}/optional-client-scopes/{scopes[name]}"), f"scope {name}")
 
 
+def _agent_client(client_id: str, name: str, owner: str, jwks: dict[str, Any]) -> dict[str, Any]:
+    """Clientinstellingen van een agent: eigen sleutel, korte DPoP-tokens, geen rollen."""
+    return {
+        "clientId": client_id,
+        "name": name,
+        "description": owner,
+        "publicClient": False,
+        "clientAuthenticatorType": "client-jwt",
+        "serviceAccountsEnabled": True,
+        "standardFlowEnabled": False,
+        "directAccessGrantsEnabled": False,
+        "fullScopeAllowed": False,
+        "defaultClientScopes": ["basic"],
+        "optionalClientScopes": [],
+        "attributes": {
+            "standard.token.exchange.enabled": "true",
+            "access.token.lifespan": str(TOKEN_LIFETIME_AGENT_S),
+            "dpop.bound.access.tokens": "true",
+            "use.jwks.string": "true",
+            "jwks.string": json.dumps(jwks),
+            "token.endpoint.auth.signing.alg": "ES256",
+        },
+    }
+
+
 def create_clients(
     admin: httpx2.Client, cfg: Settings, lab_secrets: LabSecrets, scopes: dict[str, str]
 ) -> dict[str, str]:
-    """Maak resource, werkplek en agent; geeft clientId naar intern id."""
+    """Maak resource, werkplek en beide agents; geeft clientId naar intern id."""
     r = cfg.realm
     ids = {}
     ids[cfg.resource_url] = _create_client(
@@ -233,39 +262,28 @@ def create_clients(
             "attributes": {"pkce.code.challenge.method": "S256", "post.logout.redirect.uris": "+"},
         },
     )
+    owner = "Eigenaar: team Werk en Inkomen; sponsor: afdelingsmanager"
     ids[cfg.agent_id] = _create_client(
         admin,
         r,
-        {
-            "clientId": cfg.agent_id,
-            "name": "Dossierassistent (AI-agent)",
-            "description": "Eigenaar: team Werk en Inkomen; sponsor: afdelingsmanager",
-            "publicClient": False,
-            "clientAuthenticatorType": "client-jwt",
-            "serviceAccountsEnabled": True,
-            "standardFlowEnabled": False,
-            "directAccessGrantsEnabled": False,
-            "fullScopeAllowed": False,
-            "defaultClientScopes": ["basic"],
-            "optionalClientScopes": [],
-            "attributes": {
-                "standard.token.exchange.enabled": "true",
-                "access.token.lifespan": str(TOKEN_LIFETIME_AGENT_S),
-                "dpop.bound.access.tokens": "true",
-                "use.jwks.string": "true",
-                "jwks.string": json.dumps(lab_secrets.agent_jwks()),
-                "token.endpoint.auth.signing.alg": "ES256",
-            },
-        },
+        _agent_client(cfg.agent_id, "Dossierassistent (AI-agent)", owner, lab_secrets.agent_jwks()),
+    )
+    ids[cfg.checker_id] = _create_client(
+        admin,
+        r,
+        _agent_client(
+            cfg.checker_id, "Beleidstoetser (AI-agent)", owner, lab_secrets.checker_jwks()
+        ),
     )
     workstation_path = f"/{r}/clients/{ids[cfg.workstation_id]}"
     _link_scopes(
         admin,
         workstation_path,
         scopes,
-        ("task", "delegation:manage", "decision:make", "delegation:client"),
+        ("task", "delegation:manage", "delegation:handover", "decision:make", "delegation:client"),
     )
     _link_scopes(admin, f"/{r}/clients/{ids[cfg.agent_id]}", scopes, AGENT_SCOPES)
+    _link_scopes(admin, f"/{r}/clients/{ids[cfg.checker_id]}", scopes, CHECKER_SCOPES)
     return ids
 
 
@@ -304,14 +322,15 @@ def create_users(admin: httpx2.Client, cfg: Settings, lab_secrets: LabSecrets) -
 
 
 def create_delegation_permission(admin: httpx2.Client, cfg: Settings, ids: dict[str, str]) -> None:
-    """FGAP v2: alleen de dossierassistent mag namens medewerkers handelen (scope `delegate`)."""
+    """FGAP v2: alleen de twee agents mogen namens medewerkers handelen (scope `delegate`)."""
     r = cfg.realm
     ap = admin.get(f"/{r}/clients", params={"clientId": "admin-permissions"}).json()[0]["id"]
     base = f"/{r}/clients/{ap}/authz/resource-server"
+    agents = [ids[cfg.agent_id], ids[cfg.checker_id]]
     policy = _verify(
         admin.post(
             f"{base}/policy/client",
-            json={"name": "only-case_assistant", "clients": [ids[cfg.agent_id]]},
+            json={"name": "only-admitted-agents", "clients": agents},
         ),
         "delegatiebeleid",
     ).json()
@@ -319,7 +338,7 @@ def create_delegation_permission(admin: httpx2.Client, cfg: Settings, ids: dict[
         admin.post(
             f"{base}/permission/scope",
             json={
-                "name": "case_assistant-may-on_behalf_of-caseworkers-handelen",
+                "name": "agents-may-act-on_behalf_of-caseworkers",
                 "resourceType": "Users",
                 "scopes": ["delegate"],
                 "policies": [policy["id"]],

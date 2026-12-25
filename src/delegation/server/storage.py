@@ -29,7 +29,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -42,6 +42,14 @@ CREATE TABLE IF NOT EXISTS delegations (
     agent TEXT NOT NULL, case_id TEXT NOT NULL, sid TEXT NOT NULL UNIQUE,
     granted_at REAL NOT NULL, valid_from INTEGER NOT NULL,
     status TEXT NOT NULL, revoked_at REAL
+);
+CREATE TABLE IF NOT EXISTS handover_permissions (
+    delegation TEXT PRIMARY KEY, agent TEXT NOT NULL, granted_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS handovers (
+    id TEXT PRIMARY KEY, delegation TEXT NOT NULL, from_agent TEXT NOT NULL,
+    to_agent TEXT NOT NULL, case_id TEXT NOT NULL, token_jti TEXT NOT NULL,
+    created_at REAL NOT NULL, expires_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS tokengebruik (
     iss TEXT NOT NULL, jti TEXT NOT NULL, save_until INTEGER NOT NULL, PRIMARY KEY (iss, jti)
@@ -86,6 +94,18 @@ class Admission:
     allowed: bool
     reason: str
     delegation_id: str | None = None
+
+
+@dataclass(frozen=True)
+class Handover:
+    """Een deeltaak die de eerste agent onder een mandaat aan de tweede agent gaf."""
+
+    id: str
+    delegation_id: str
+    from_agent: str
+    to_agent: str
+    case_id: str
+    expires_at: int
 
 
 class Storage:
@@ -235,6 +255,104 @@ class Storage:
         rows = self._read("SELECT * FROM delegations ORDER BY granted_at DESC")
         return [dict(r) for r in rows]
 
+    # Doorgeven aan een tweede agent ------------------------------------------------------------
+
+    def permit_handover(
+        self, delegation_id: str, claims: dict[str, Any], agent: str, audit: dict[str, Any]
+    ) -> str | None:
+        """Leg vast dat de medewerker doorgeven aan deze ene agent toestaat.
+
+        Zonder deze regel mag het niet. Medewerker, sessie en dossier uit haar token moeten bij het
+        actieve mandaat horen: toestemming voor een ander dossier telt hier niet.
+
+        Args:
+            delegation_id: Het mandaat waarbinnen doorgeven mag.
+            claims: Gecontroleerde claims van het medewerkertoken (`sub`, `sid` en `task`).
+            agent: clientId van de tweede agent.
+            audit: Auditrecord, in dezelfde transactie geschreven.
+
+        Returns:
+            None als het is vastgelegd, anders de reden van weigering.
+        """
+        with self._slot:
+            with self._transaction():
+                row = self._db.execute(
+                    "SELECT 1 FROM delegations WHERE id = ? AND caseworker = ? AND sid = ? "
+                    "AND case_id = ? AND status = 'active'",
+                    (delegation_id, claims["sub"], claims.get("sid"), claims.get("task")),
+                ).fetchone()
+                if row is None:
+                    return "geen actief mandaat van deze medewerker, sessie en taak"
+                self._db.execute(
+                    "INSERT OR REPLACE INTO handover_permissions (delegation, agent, granted_at) "
+                    "VALUES (?, ?, ?)",
+                    (delegation_id, agent, time.time()),
+                )
+                record = self._write_audit({**audit, "delegation": delegation_id})
+            self._anchor_record(record["number"], record["hash"])
+        return None
+
+    def register_handover(
+        self, delegation_id: str, claims: dict[str, Any], case_id: str, audit: dict[str, Any]
+    ) -> Handover | None:
+        """Leg vast dat de eerste agent dit dossier aan de toegestane tweede agent geeft.
+
+        De tweede agent komt uit de toestemming van de medewerker, nooit uit het verzoek. De
+        deeltaak loopt af met het token waarmee de eerste agent haar aanmeldt.
+
+        Returns:
+            De deeltaak, of None als de medewerker doorgeven niet heeft toegestaan (dan volgt geen
+            auditrecord; dat schrijft de aanroeper met de reden).
+        """
+        with self._slot:
+            with self._transaction():
+                row = self._db.execute(
+                    "SELECT agent FROM handover_permissions WHERE delegation = ?", (delegation_id,)
+                ).fetchone()
+                if row is None:
+                    return None
+                handover = Handover(
+                    str(uuid.uuid4()),
+                    delegation_id,
+                    claims["act"]["client_id"],
+                    row["agent"],
+                    case_id,
+                    int(claims["exp"]),
+                )
+                self._db.execute(
+                    "INSERT INTO handovers (id, delegation, from_agent, to_agent, case_id, "
+                    "token_jti, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        handover.id,
+                        delegation_id,
+                        handover.from_agent,
+                        handover.to_agent,
+                        case_id,
+                        claims["jti"],
+                        time.time(),
+                        handover.expires_at,
+                    ),
+                )
+                record = self._write_audit(
+                    {**audit, "handover": handover.id, "to_agent": handover.to_agent}
+                )
+            self._anchor_record(record["number"], record["hash"])
+        return handover
+
+    def latest_handover(self, sub: str, agent: str) -> Handover | None:
+        """De laatste deeltaak die deze agent namens deze medewerker kreeg."""
+        rows = self._read(
+            "SELECT h.* FROM handovers h JOIN delegations d ON d.id = h.delegation "
+            "WHERE d.caseworker = ? AND h.to_agent = ? ORDER BY h.created_at DESC LIMIT 1",
+            (sub, agent),
+        )
+        if not rows:
+            return None
+        r = rows[0]
+        return Handover(
+            r["id"], r["delegation"], r["from_agent"], r["to_agent"], r["case_id"], r["expires_at"]
+        )
+
     # Toelating --------------------------------------------------------------------------------
 
     def _delegation_check(self, claims: dict[str, Any], case_id: str) -> Admission:
@@ -256,6 +374,26 @@ class Storage:
         if case_id != row["case_id"]:
             return Admission(False, "case_outside_delegation", row["id"])
         return Admission(True, "within_delegation", row["id"])
+
+    def _handover_check(
+        self, claims: dict[str, Any], case_id: str, handover: Handover, chain_active: bool
+    ) -> Admission:
+        """Mandaat van de medewerker, daarna de deeltaak zelf."""
+        row = self._db.execute(
+            "SELECT * FROM delegations WHERE id = ? AND caseworker = ?",
+            (handover.delegation_id, claims["sub"]),
+        ).fetchone()
+        if row is None:
+            return Admission(False, "no_delegation")
+        checks = (
+            (row["status"] != "active", f"delegation_{row['status']}"),
+            (claims["iat"] < row["valid_from"], "token_out_earlier_delegation"),
+            (handover.expires_at <= time.time(), "handover_expired"),
+            (not chain_active, "handing_over_agent_not_active"),
+            (case_id != handover.case_id, "case_outside_handover"),
+        )
+        failed = next((reason for wrong, reason in checks if wrong), None)
+        return Admission(failed is None, failed or "within_handover", row["id"])
 
     def active_delegation(self, sub: str, agent: str) -> str | None:
         """Id van het actieve mandaat van deze medewerker en agent, voor het auditrecord."""
@@ -284,10 +422,30 @@ class Storage:
         Returns:
             De toelating; bij weigering met reden.
         """
+        return self._admit(claims, lambda: self._delegation_check(claims, case_id))
+
+    def admit_handover(
+        self, claims: dict[str, Any], case_id: str, handover: Handover, chain_active: bool
+    ) -> Admission:
+        """Toelating van de tweede agent: mandaat, deeltaak en token in één transactie.
+
+        Args:
+            claims: Gevalideerde claims van het token van de tweede agent.
+            case_id: Dossier waarop de toolactie werkt.
+            handover: De deeltaak waaronder de tweede agent handelt.
+            chain_active: Of het token waarmee de eerste agent de deeltaak aanmeldde volgens
+                Keycloak nog actief is; na een noodstop van de eerste agent is dat nee.
+        """
+        return self._admit(
+            claims, lambda: self._handover_check(claims, case_id, handover, chain_active)
+        )
+
+    def _admit(self, claims: dict[str, Any], check: Callable[[], Admission]) -> Admission:
+        """Voer de controle uit en reserveer bij toelating het token, in één transactie."""
         with self._slot:
             self._db.execute("BEGIN IMMEDIATE")
             try:
-                decision = self._delegation_check(claims, case_id)
+                decision = check()
                 if decision.allowed:
                     self._db.execute(
                         "INSERT INTO tokengebruik (iss, jti, save_until) VALUES (?, ?, ?)",
@@ -301,6 +459,21 @@ class Storage:
                 self._db.execute("ROLLBACK")
                 raise
         return decision
+
+    def token_single_use(self, claims: dict[str, Any]) -> bool:
+        """Reserveer een token zonder mandaatcontrole; False als het al is gebruikt.
+
+        Voor de tweede agent: hij is ontvanger van het token, maar kent geen mandaatregister.
+        """
+        with self._slot:
+            try:
+                self._db.execute(
+                    "INSERT INTO tokengebruik (iss, jti, save_until) VALUES (?, ?, ?)",
+                    (claims["iss"], claims["jti"], claims["exp"] + 30),
+                )
+            except sqlite3.IntegrityError:
+                return False
+        return True
 
     def dpop_evidence_single_use(self, jkt: str, jti: str, save_until: int) -> bool:
         """Reserveer een DPoP-bewijs-jti; False als het bewijs al eerder is gebruikt."""

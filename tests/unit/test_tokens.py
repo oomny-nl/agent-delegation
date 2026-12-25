@@ -21,7 +21,7 @@ from delegation.config import Settings
 from delegation.dpop import DPoPKey, token_hash
 from delegation.server.gateway import AgentGateway
 from delegation.server.storage import Storage
-from delegation.server.tokens import TokenCheck, TokenError
+from delegation.server.tokens import Receiver, TokenCheck, TokenError
 
 CONFIG_VALUE = Settings(
     keycloak_url="http://keycloak:8080",
@@ -161,6 +161,45 @@ def test_different_introspection_fails_closed(
     monkeypatch.setattr(httpx2, "post", lambda *a, **k: reply)
     with pytest.raises(TokenError, match="niet meer actief"):
         agent(check, token())
+
+
+@pytest.mark.parametrize(
+    ("reply", "active"),
+    [
+        (_Reply(200, {"active": True}), True),
+        (_Reply(200, {"active": False}), False),
+        (_Reply(500, {"active": True}), False),
+    ],
+)
+def test_still_active_only_with_a_clear_yes(
+    check: TokenCheck, monkeypatch: pytest.MonkeyPatch, reply: _Reply, active: bool
+) -> None:
+    monkeypatch.setattr(httpx2, "post", lambda *a, **k: reply)
+    assert check.still_active("token") is active
+
+
+def test_receiver_accepts_only_its_own_audience_and_agents(monkeypatch: pytest.MonkeyPatch) -> None:
+    """De tweede agent controleert als eigen ontvanger, met zijn eigen clientgegevens."""
+    sent: list[dict[str, str]] = []
+
+    def introspection(*_a: Any, data: dict[str, str], **_k: Any) -> _Reply:
+        sent.append(data)
+        return _Reply(200, {"active": True})
+
+    receiver = Receiver(
+        "policy_checker", frozenset({"case_assistant"}), lambda: {"client_assertion": "own"}
+    )
+    c = TokenCheck(CONFIG_VALUE, "", receiver)
+    monkeypatch.setattr(c._jwks, "get_signing_key_from_jwt", lambda _t: _Key())
+    monkeypatch.setattr(httpx2, "post", introspection)
+    own = token(aud="policy_checker")
+    assert agent(c, own)["aud"] == "policy_checker"
+    assert sent == [{"token": own, "client_assertion": "own"}]
+    with pytest.raises(TokenError, match=r"(?i)audience"):
+        agent(c, token())
+    itself = {"sub": "sub-checker", "client_id": "policy_checker"}
+    with pytest.raises(TokenError, match="act"):
+        agent(c, token(aud="policy_checker", act=itself))
 
 
 def _caseworker(**otherwise: Any) -> str:

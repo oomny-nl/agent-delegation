@@ -26,6 +26,9 @@ class Settings:
         agent_id: clientId van de agent.
         workstation_id: clientId van de werkplek van de medewerker.
         redirect_uri: Redirect-URI van de werkplek.
+        checker_id: clientId van de tweede agent (de beleidstoetser); ook de audience van tokens
+            voor zijn A2A-endpoint.
+        checker_url: URL van het A2A-endpoint van de tweede agent.
     """
 
     keycloak_url: str
@@ -38,6 +41,8 @@ class Settings:
     agent_id: str = "case_assistant"
     workstation_id: str = "workstation"
     redirect_uri: str = "http://localhost:8765/callback"
+    checker_id: str = "policy_checker"
+    checker_url: str = "http://policy-checker:8001/a2a"
 
     @property
     def issuer(self) -> str:
@@ -60,4 +65,5 @@ class Settings:
             db_path=Path(_env("DB_PATH", "/data/delegation.db")),
             max_skew=int(_env("MAX_SKEW", "2")),
             anchor_path=Path(_env("ANCHOR_PATH", "/anchor/audit-anchor.log")),
+            checker_url=_env("CHECKER_URL", "http://policy-checker:8001/a2a"),
         )

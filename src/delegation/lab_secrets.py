@@ -19,6 +19,8 @@ from jwt.algorithms import ECAlgorithm
 from delegation.dpop import DPoPKey
 
 AGENT_KID = "case_assistant-1"
+CHECKER_KID = "policy_checker-1"
+KEY_FILES = ("agent-client.pem", "agent-dpop.pem", "checker-client.pem", "checker-dpop.pem")
 
 
 def _write_priv(path: Path, key: ec.EllipticCurvePrivateKey) -> None:
@@ -38,6 +40,12 @@ def _read_priv(path: Path) -> ec.EllipticCurvePrivateKey:
     return key
 
 
+def _jwks(key: ec.EllipticCurvePrivateKey, kid: str) -> dict[str, Any]:
+    jwk = json.loads(ECAlgorithm.to_jwk(key.public_key()))
+    jwk.update({"kid": kid, "use": "sig", "alg": "ES256"})
+    return {"keys": [jwk]}
+
+
 @dataclass(frozen=True)
 class LabSecrets:
     """Toegang tot de geheimenmap.
@@ -51,7 +59,7 @@ class LabSecrets:
     def care_that_ze_exist(self) -> None:
         """Genereer ontbrekende sleutels en wachtwoorden (idempotent)."""
         self.map.mkdir(parents=True, exist_ok=True)
-        for name in ("agent-client.pem", "agent-dpop.pem"):
+        for name in KEY_FILES:
             path = self.map / name
             if not path.exists():
                 _write_priv(path, ec.generate_private_key(ec.SECP256R1()))
@@ -69,13 +77,23 @@ class LabSecrets:
 
     def agent_jwks(self) -> dict[str, Any]:
         """Publieke JWKS van de agent, voor registratie in Keycloak."""
-        jwk = json.loads(ECAlgorithm.to_jwk(self.agent_client_key().public_key()))
-        jwk.update({"kid": AGENT_KID, "use": "sig", "alg": "ES256"})
-        return {"keys": [jwk]}
+        return _jwks(self.agent_client_key(), AGENT_KID)
 
     def agent_dpop(self) -> DPoPKey:
         """DPoP-sleutel van de agent (los van de clientsleutel)."""
         return DPoPKey(_read_priv(self.map / "agent-dpop.pem"))
+
+    def checker_client_key(self) -> ec.EllipticCurvePrivateKey:
+        """Privésleutel van de tweede agent (private_key_jwt), los van die van de eerste."""
+        return _read_priv(self.map / "checker-client.pem")
+
+    def checker_jwks(self) -> dict[str, Any]:
+        """Publieke JWKS van de tweede agent, voor registratie in Keycloak."""
+        return _jwks(self.checker_client_key(), CHECKER_KID)
+
+    def checker_dpop(self) -> DPoPKey:
+        """DPoP-sleutel van de tweede agent."""
+        return DPoPKey(_read_priv(self.map / "checker-dpop.pem"))
 
     def password(self, name: str) -> str:
         """Gegenereerd wachtwoord of clientgeheim, bijvoorbeeld `sanne` of `resource-client`."""

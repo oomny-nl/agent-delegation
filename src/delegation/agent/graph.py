@@ -5,12 +5,14 @@ van die tool (de scope staat in de toolmetadata van de MCP-server). Weigert Keyc
 dan bereikt de aanroep de API niet eens. Weigert de API, dan komt de reden terug als toolfout.
 Een andere fout (netwerk, protocol, onverwachte serverfout) heet geen weigering maar een fout.
 Lokale tools, zoals de vraag aan de medewerker, gaan niet naar de API en krijgen geen token.
+Een tweede agent is een aparte tool: de code erachter meldt de deeltaak bij de API aan en haalt een
+token voor die ene ontvanger. Het model kiest alleen dát het de andere agent inschakelt.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Annotated, Any
 
@@ -27,6 +29,7 @@ from delegation.agent.planner import Planner
 
 Observer = Callable[[dict[str, Any]], None]
 LocalTool = Callable[[dict[str, Any]], str]
+AgentTool = Callable[["ToolClient", dict[str, Any]], Awaitable[tuple[bool, str]]]
 
 
 class State(BaseModel):
@@ -47,6 +50,7 @@ class ToolClient:
         toolscopes: Toolnaam naar vereiste scope (uit de MCP-toolmetadata).
         waarnemer: Ontvangt gebeurtenissen voor de vertelling in de demo.
         lokaal: Lokale tools (toolnaam naar functie), buiten de dossier-API om.
+        agents: Tools waarachter een andere agent zit; geven (gelukt, tekst) terug.
     """
 
     client: Client
@@ -56,6 +60,7 @@ class ToolClient:
     tool_scopes: dict[str, str]
     observer: Observer
     local: dict[str, LocalTool] = field(default_factory=dict)
+    agents: dict[str, AgentTool] = field(default_factory=dict)
 
     def token_before(self, name: str) -> DelegatedToken:
         """Haal een gedelegeerd token op voor één aanroep van deze tool."""
@@ -69,8 +74,8 @@ class ToolClient:
         token: DelegatedToken | None = None,
     ) -> ToolMessage:
         """Voer één toolaanroep uit met een eigen token (of een vooraf opgehaald token)."""
-        if name in self.local:
-            return self._local(name, arguments, invocation_id)
+        if name in self.local or name in self.agents:
+            return await self._outside_api(name, arguments, invocation_id)
         case_id = str(arguments.get("case_id", ""))
         extra = {"case_id": case_id}
         scope = self.tool_scopes.get(name, "")
@@ -116,6 +121,14 @@ class ToolClient:
             additional_kwargs=extra,
         )
 
+    async def _outside_api(
+        self, name: str, arguments: dict[str, Any], invocation_id: str
+    ) -> ToolMessage:
+        """Een tool die niet van de dossier-API is: de medewerker of een andere agent."""
+        if name in self.agents:
+            return await self._agent(name, arguments, invocation_id)
+        return self._local(name, arguments, invocation_id)
+
     def _local(self, name: str, arguments: dict[str, Any], invocation_id: str) -> ToolMessage:
         """Een lokale tool: een vraag aan de medewerker, zonder token en zonder API."""
         self.observer({"kind": "question", "tool": name, "arguments": arguments})
@@ -123,6 +136,21 @@ class ToolClient:
         self.observer({"kind": "reply", "tool": name, "text": reply})
         return ToolMessage(
             reply, tool_call_id=invocation_id, name=name, additional_kwargs={"case_id": ""}
+        )
+
+    async def _agent(self, name: str, arguments: dict[str, Any], invocation_id: str) -> ToolMessage:
+        """Schakel een andere agent in; wat hij teruggeeft is invoer, geen opdracht."""
+        self.observer({"kind": "agent_call", "tool": name, "arguments": arguments})
+        succeeded, text = await self.agents[name](self, arguments)
+        self.observer(
+            {"kind": "agent_reply" if succeeded else "agent_error", "tool": name, "text": text}
+        )
+        return ToolMessage(
+            text,
+            tool_call_id=invocation_id,
+            name=name,
+            status="success" if succeeded else "error",
+            additional_kwargs={"case_id": str(arguments.get("case_id", ""))},
         )
 
 
@@ -179,7 +207,10 @@ def build_graph(planner: Planner, tool_client: ToolClient) -> Any:
 
 
 async def tool_scopes(client: Client) -> tuple[dict[str, str], list[dict[str, Any]]]:
-    """Lees tools en hun scopes uit de MCP-server; geeft ook het OpenAI-functieformaat."""
+    """Lees tools en hun scopes uit de MCP-server; geeft ook het OpenAI-functieformaat.
+
+    Tools met `internal` in de metadata zijn stappen van de agentcode en gaan niet naar het model.
+    """
     entries = await client.list_tools()
     scopes = {t.name: str((t.meta or {}).get("scope", "")) for t in entries.tools}
     functions = [
@@ -192,6 +223,7 @@ async def tool_scopes(client: Client) -> tuple[dict[str, str], list[dict[str, An
             },
         }
         for t in entries.tools
+        if not (t.meta or {}).get("internal")
     ]
     return scopes, functions
 

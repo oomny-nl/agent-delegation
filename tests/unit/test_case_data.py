@@ -15,6 +15,7 @@ from delegation.server.case_data import may_itself
         ("sanne", "decision:make", "2026-0142", None),
         ("sanne", "note:write", "2026-0161", None),
         ("sanne", "note:write", "2026-0162", None),
+        ("sanne", "case:read", "2026-0171", None),
         ("sanne", "case:read", "2026-0201", "case_id_not_in_caseload_caseworker"),
         ("bram", "case:read", "2026-0142", None),
         ("bram", "note:write", "2026-0142", "caseworker_may_dit_itself_not"),

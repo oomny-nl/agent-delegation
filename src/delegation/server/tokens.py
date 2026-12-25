@@ -11,6 +11,7 @@ Tokentype (RFC 8725 §3.11): Keycloak zet in de kop van elk token `typ: JWT`, oo
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -20,7 +21,7 @@ import jwt
 from delegation.config import Settings
 from delegation.dpop import DPoPError, ValidatedEvidence, validate_evidence
 
-ADMITTED_AGENTS = frozenset({"case_assistant"})
+ADMITTED_AGENTS = frozenset({"case_assistant", "policy_checker"})
 # Eigen defensieve grens voor exp, iat en nbf: extreme waarden weigeren vóór verdere verwerking.
 # Geen voorgeschreven NumericDate-bereik (RFC 7519 §2) en geen maximale SQLite-waarde.
 MAX_TIME_CLAIM = 2**53
@@ -103,17 +104,37 @@ def _verify_claim_types(claims: dict[str, Any]) -> None:
             raise TokenError(f"token ongeldig: {name} valt buiten het bereik", claims=claims)
 
 
+@dataclass(frozen=True)
+class Receiver:
+    """De ontvanger die een token controleert: de dossier-API of de tweede agent.
+
+    Attributes:
+        audience: Waarde die in `aud` moet staan.
+        admitted: clientId's van agents die hier mogen aankloppen.
+        credentials: Formuliervelden waarmee de ontvanger zich voor introspectie bekendmaakt.
+    """
+
+    audience: str
+    admitted: frozenset[str]
+    credentials: Callable[[], dict[str, str]]
+
+
 class TokenCheck:
     """Controleert tokens tegen de Keycloak-realm.
 
     Args:
         inst: Instellingen.
         clientgeheim: Geheim van de resource-client voor introspectie.
+        receiver: Andere ontvanger dan de dossier-API; dan telt het clientgeheim niet.
     """
 
-    def __init__(self, cfg: Settings, client_secret: str) -> None:
+    def __init__(self, cfg: Settings, client_secret: str, receiver: Receiver | None = None) -> None:
         self.cfg = cfg
-        self._secret = client_secret
+        self.receiver = receiver or Receiver(
+            cfg.resource_url,
+            ADMITTED_AGENTS,
+            lambda: {"client_id": cfg.resource_url, "client_secret": client_secret},
+        )
         self._jwks = jwt.PyJWKClient(f"{cfg.oidc}/certs", cache_jwk_set=True, lifespan=300)
 
     def _decode(self, token: str) -> dict[str, Any]:
@@ -123,7 +144,7 @@ class TokenCheck:
                 token,
                 key.key,
                 algorithms=["RS256", "ES256"],
-                audience=self.cfg.resource_url,
+                audience=self.receiver.audience,
                 issuer=self.cfg.issuer,
                 leeway=30,
                 options={"require": ["exp", "iat", "sub", "jti", "iss", "aud"]},
@@ -139,11 +160,7 @@ class TokenCheck:
         try:
             reply = httpx2.post(
                 f"{self.cfg.oidc}/token/introspect",
-                data={
-                    "token": token,
-                    "client_id": self.cfg.resource_url,
-                    "client_secret": self._secret,
-                },
+                data={"token": token, **self.receiver.credentials()},
                 timeout=10,
             )
             content = reply.json() if reply.status_code == 200 else None
@@ -152,6 +169,14 @@ class TokenCheck:
             raise TokenError(f"introspectie niet mogelijk, daarom geweigerd: {error}") from error
         if not active:
             raise TokenError("token is ingetrokken of niet meer actief (introspectie)")
+
+    def still_active(self, token: str) -> bool:
+        """Is een eerder gecontroleerd token nu nog actief? Bij twijfel: nee."""
+        try:
+            self._active(token)
+        except TokenError:
+            return False
+        return True
 
     def active_sessions(self, sub: str) -> dict[str, frozenset[str]]:
         """Actieve Keycloak-sessies van een medewerker, via de Admin API.
@@ -170,8 +195,7 @@ class TokenCheck:
                 f"{self.cfg.oidc}/token",
                 data={
                     "grant_type": "client_credentials",
-                    "client_id": self.cfg.resource_url,
-                    "client_secret": self._secret,
+                    **self.receiver.credentials(),
                     "scope": "kc-admin-api",
                 },
                 timeout=10,
@@ -216,7 +240,7 @@ class TokenCheck:
                 "access token",
                 claims=claims,
             )
-        if actor(claims) not in ADMITTED_AGENTS:
+        if actor(claims) not in self.receiver.admitted:
             raise TokenError(
                 "token zonder act van een toegelaten agent; tools zijn alleen voor agents",
                 claims=claims,
