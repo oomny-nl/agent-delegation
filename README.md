@@ -152,7 +152,7 @@ make measurement
 Without `PLANNER=llm` the harness runs two deterministic planners (one that pushes on, one that
 asks): free, and a check of the stack and the scoring. With `PLANNER=llm` and `MEASURE_MODEL=gpt-5-mini`
 in `.env` it measures the real model. `RUNS=9 make measurement` runs a pilot of nine runs. The harness
-has a hard cost limit of $1.60 (`BOUNDARY_USD` in `src/delegation/measurement.py`). Before every model call it
+has a hard cost limit of $1.60 (`COST_LIMIT_USD` in `src/delegation/measurement.py`). Before every model call it
 books the highest possible cost of that call in a cost ledger (`docs/meting/kostenregister.jsonl`)
 and stops if that no longer fits under the limit; after the response it settles the actual cost from
 the token count. A call without a settlement (error, interruption, a different model) stays booked at
@@ -320,17 +320,17 @@ layer:
 | Action | Human | Agent | Task | Outcome | Reason | Test |
 |---|---|---|---|---|---|---|
 | Read case | Sanne | assistant | 2026-0142 | allowed | within delegation | `test_allowed_within_delegation` |
-| Read another case | Sanne | assistant | 2026-0142 | refused | case outside delegation | `test_case_id_outside_delegation` |
+| Read another case | Sanne | assistant | 2026-0142 | refused | case outside delegation | `test_case_outside_delegation` |
 | Record decision | Sanne | assistant | 2026-0142 | refused | Keycloak: scope does not exist for the agent | `test_agent_has_no_decision_scope` |
 | Decision with a valid token that has the scope | Sanne | assistant | 2026-0142 | refused | agents never record decisions | `test_api_prevents_agent_from_recording_decisions` |
 | Write note | Bram (intake) | assistant | 2026-0142 | refused | Bram may not do this himself | `test_agent_cannot_exceed_user_permissions` |
 | Token fetched in advance, after revocation | Sanne | assistant | 2026-0142 | refused | delegation revoked | `test_revocation_invalidates_previously_issued_tokens` |
-| Token from an earlier delegation | Sanne | assistant | 2026-0143 | refused | token from earlier delegation | `test_change_trial` |
+| Token from an earlier delegation | Sanne | assistant | 2026-0143 | refused | token from earlier delegation | `test_token_of_replaced_delegation_denied` |
 | Same token twice, also concurrently | Sanne | assistant | 2026-0142 | allowed once | token already used | `test_concurrent_same_token` |
 | Stolen token, different key | Sanne | thief | 2026-0142 | refused | DPoP key does not match | `test_stolen_token_without_dpop_key` |
 | New delegation while the old session lives | Sanne | assistant | 2026-0143 | refused (409) | session of earlier delegation active | `test_replacement_requires_previous_session_to_end` |
 | New delegation next to a parallel sign-in | Sanne | assistant | 2026-0143 | refused (409) | another workplace session active | `test_parallel_workstation_session_blocks_registration` |
-| Same DPoP proof six times concurrently | Sanne | assistant | 2026-0142 | allowed once | proof already used | `test_concurrent_same_evidence` |
+| Same DPoP proof six times concurrently | Sanne | assistant | 2026-0142 | allowed once | proof already used | `test_concurrent_same_proof` |
 | Held token after kill switch | Sanne | assistant | 2026-0142 | refused | introspection: not active | `test_emergency_stop` |
 | Hand over without permission | Sanne | assistant | 2026-0142 | refused | handover not permitted by the caseworker | `test_handover_needs_explicit_permission` |
 | Read case for a subtask | Sanne | checker, via assistant | 2026-0142 | allowed | within handover | `test_second_agent_reads_with_its_own_token` |

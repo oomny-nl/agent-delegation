@@ -56,15 +56,15 @@ measurement against the running stack, on the Keycloak version pinned in `compos
 | 9 | Sanne signs out or withdraws consent | Subject token inactive, new exchange 400; delegated tokens already issued stay active until they expire | `test_old_subject_token_after_revocation_denied_by_keycloak` (sign-out). Consent withdrawal and the remaining life of issued tokens were only measured in the spike; the registry refuses those tokens (`test_revocation_invalidates_previously_issued_tokens`) |
 | 10 | Disable the agent client (kill switch) | All issued delegated tokens inactive at once; exchange 401 `invalid_client` | `test_emergency_stop` |
 | 11 | Disable the caseworker (offboarding) | Delegated tokens inactive at once; exchange 400 | `test_offboarding_caseworker` |
-| 12 | Remove the FGAP `delegate` permission | New sign-ins without `may_act`; an existing subject token can still be exchanged until it expires or the session ends | `test_fgap_change_applies_pas_after_new_login`, `test_existing_subject_token_after_fgap_change` |
+| 12 | Remove the FGAP `delegate` permission | New sign-ins without `may_act`; an existing subject token can still be exchanged until it expires or the session ends | `test_fgap_change_applies_only_after_a_new_login`, `test_existing_subject_token_after_fgap_change` |
 | 13 | Standard exchange without actor token, with a `may_act` token | 400 "Subject token with a delegation claim is not allowed for standard token exchange" | `test_exchange_without_actor_token` |
 | 14 | The agent exchanges its own delegated token again | 400 "Invalid may_act claim in the subject_token" | `test_agent_chain_denied` |
 | 15 | Mapper from `task` to a top-level claim in Sanne's token | `task: "2026-0142"` in her token; not in the delegated token | `test_subject_token_has_may_act_and_only_the_agent_as_audience`, `test_delegated_token_is_narrow_short_and_bound` |
 | 16 | Audience mapper with `included.custom.audience` = `http://case-mcp:8000/mcp` | `aud` contains the canonical resource URI | `test_delegated_token_is_narrow_short_and_bound` |
-| 17 | `resource` parameter (RFC 8707) on the exchange, also with a foreign value | Ignored on the tested exchange. `audience` with a URL that is not a client: 400 "Audience not found" | `test_foreign_resource_parameter_becomes_ignored` |
+| 17 | `resource` parameter (RFC 8707) on the exchange, also with a foreign value | Ignored on the tested exchange. `audience` with a URL that is not a client: 400 "Audience not found" | `test_foreign_resource_parameter_is_ignored` |
 | 18 | Introspection by a client that is not in `aud` | `active: false` (Keycloak's introspection audience check). That is why the resource client is named exactly `http://case-mcp:8000/mcp`, so that `aud` and introspection both fit | `test_introspection_by_client_outside_audience` |
 | 19 | DPoP (RFC 9449): actor token and exchange with a DPoP proof of the agent key | Actor token and delegated token get `cnf.jkt` of the agent key, `token_type` DPoP; introspection gives `active: true` with `cnf` | `test_delegated_token_is_narrow_short_and_bound`, `test_stolen_token_without_dpop_key` |
-| 20 | Exchange with a DPoP-bound actor token but without a DPoP proof | 400 "DPoP proof is missing" | `test_exchange_without_dpop_evidence_denied` |
+| 20 | Exchange with a DPoP-bound actor token but without a DPoP proof | 400 "DPoP proof is missing" | `test_exchange_without_dpop_proof_denied` |
 | 21 | Sign-in with `delegation:manage`, then a refresh with a smaller scope set without it | Management token: `aud` = resource and `case_assistant`, scope `delegation:manage`; subject token after refresh: `aud` = `case_assistant`, no `delegation:manage`, with `may_act` and `task` | `test_management_token_without_delegation`, `test_subject_token_has_may_act_and_only_the_agent_as_audience` |
 
 The spike used client secrets and an admin endpoint for consent withdrawal. The integration tests
@@ -239,7 +239,7 @@ registration, a token from the same second as the registration always falls outs
 Delegated tokens of delegation A are therefore useless under B, and new tokens based on A can no longer
 be created because the session of A has ended. Consequence: a new delegation becomes usable after two to
 three seconds. Until then the API refuses a tool action with an MCP tool error with reason
-`delegation_still_not_valid`; the workstation in the demo waits until `valid_from` before the agent
+`delegation_not_yet_valid`; the workstation in the demo waits until `valid_from` before the agent
 starts.
 
 Moment of admission: the check of the active delegation (status, `valid_from`, case) and the reservation
@@ -414,8 +414,8 @@ of two agents.
 - Gates: `ruff check`, `ruff format --check`, `ty check`, `pytest` (unit plus integration against the real
   compose stack, including the proofs in section 3 and the bypass cases), gitleaks, `terraform validate`.
 - Mandatory integration tests for the delegation lifecycle: the agent cannot create, replace or reactivate
-  a delegation with any token it receives; change trial (token from delegation A, A revoked, B granted,
-  token refused); two tokens fetched in advance refused after revocation; concurrent tool actions with the
+  a delegation with any token it receives; a token of a replaced delegation (token from A, A revoked, B
+  granted, token refused); two tokens fetched in advance refused after revocation; concurrent tool actions with the
   same token (one succeeds); stolen token without the DPoP key refused; the full management route with
   `private_key_jwt` and the `may-act` executor; a new exchange with the old subject token after
   replacement (Keycloak 400); a token from the same second as the registration of B refused; a second
