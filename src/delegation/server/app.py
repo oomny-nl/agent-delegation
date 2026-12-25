@@ -2,6 +2,8 @@
 
 - MCP-tools voor de agent (`/mcp`), achter de Agentpoort (DPoP, introspectie, scope per tool).
 - Mandaatregister voor de medewerker (`/delegations`), met een eigen Bearer-token zonder `act`.
+- Doorgeven aan een tweede agent: alleen met toestemming van de medewerker
+  (`/delegations/{id}/handover`) en per deeltaak aangemeld door de eerste agent (`hand_over_case`).
 - Eigen besluit van de medewerker (`/cases/{dossier}/decision`): mag de mens, nooit de agent.
 - Protected Resource Metadata (RFC 9728) op `/.well-known/oauth-protected-resource/mcp`.
 """
@@ -11,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -27,7 +30,7 @@ from delegation.config import Settings
 from delegation.lab_secrets import LabSecrets
 from delegation.server.case_data import CASES, may_itself
 from delegation.server.gateway import MAX_BODY, AgentGateway, TooLarge, challenge, read_body
-from delegation.server.storage import HistoryChanged, Storage
+from delegation.server.storage import Admission, Handover, HistoryChanged, Storage
 from delegation.server.tokens import Checked, TokenCheck, TokenError, actor
 
 log = logging.getLogger("case-mcp")
@@ -36,7 +39,10 @@ TOOL_SCOPES = {
     "read_case": "case:read",
     "add_note": "note:write",
     "record_decision": "decision:make",
+    "hand_over_case": "case:handover",
 }
+# De enige tool voor de tweede agent. Hij schrijft niet en geeft niet door, ook niet met de scope.
+SECOND_AGENT_TOOL = "read_case"
 MAX_OUTCOME = 200
 
 
@@ -52,6 +58,21 @@ class Service:
     _slot: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _storage: Storage | None = field(default=None, init=False, repr=False)
     _check: TokenCheck | None = field(default=None, init=False, repr=False)
+    # Token waarmee de eerste agent een deeltaak aanmeldde, met zijn verlooptijd. Alleen in het
+    # geheugen: na een herstart van de API is de deeltaak niet meer te controleren en vervalt zij.
+    _handover_tokens: dict[str, tuple[str, int]] = field(default_factory=dict, init=False)
+
+    def keep_handover_token(self, handover: Handover, token: str) -> None:
+        """Bewaar het aanmeldtoken tot het verloopt; de API vraagt er bij elke actie naar."""
+        now = time.time()
+        with self._slot:
+            live = {k: v for k, v in self._handover_tokens.items() if v[1] > now}
+            self._handover_tokens = {**live, handover.id: (token, handover.expires_at)}
+
+    def chain_active(self, handover: Handover) -> bool:
+        """Is de eerste agent nog actief? Introspectie van zijn aanmeldtoken; bij twijfel nee."""
+        kept = self._handover_tokens.get(handover.id)
+        return kept is not None and self.check.still_active(kept[0])
 
     @property
     def storage(self) -> Storage:
@@ -103,6 +124,27 @@ def _auditrecord(claims: dict[str, Any], tool: str, case_id: str, **fields: Any)
     }
 
 
+def _admission(
+    service: Service, claims: dict[str, Any], tool: str, case_id: str
+) -> tuple[Admission, dict[str, Any]]:
+    """Mandaatcontrole voor de agent uit het token, met de tussenstap voor het auditrecord."""
+    storage = service.storage
+    agent = claims["act"]["client_id"]
+    if agent != service.cfg.checker_id:
+        if TOOL_SCOPES[tool] == "decision:make":
+            delegation = storage.active_delegation(claims["sub"], agent)
+            return Admission(False, "delegated_partij_records_no_decision_fixed", delegation), {}
+        return storage.admit(claims, case_id), {}
+    handover = storage.latest_handover(claims["sub"], agent)
+    if handover is None:
+        return Admission(False, "no_handover"), {}
+    chain = {"via": handover.from_agent, "handover": handover.id}
+    if tool != SECOND_AGENT_TOOL:
+        return Admission(False, "second_agent_only_reads", handover.delegation_id), chain
+    active = service.chain_active(handover)
+    return storage.admit_handover(claims, case_id, handover, active), chain
+
+
 def _late_to(
     service: Service, claims: dict[str, Any], tool: str, case_id: str
 ) -> tuple[str, dict[str, Any]]:
@@ -117,18 +159,15 @@ def _late_to(
     Raises:
         ToolError: Als de actie niet is toegestaan.
     """
-    scope = TOOL_SCOPES[tool]
-    if scope == "decision:make":
-        reason = "delegated_partij_records_no_decision_fixed"
-        delegation = service.storage.active_delegation(claims["sub"], claims["act"]["client_id"])
-        user = service.storage.user_before_sub(claims["sub"])
-    else:
-        admission = service.storage.admit(claims, case_id)
-        reason, delegation = admission.reason, admission.delegation_id
-        user = service.storage.user_of(delegation) if delegation else None
-        if admission.allowed and user is not None:
-            reason = may_itself(user, scope, case_id) or reason
-    allowed = reason == "within_delegation" and user is not None
+    admission, chain = _admission(service, claims, tool, case_id)
+    storage, delegation = service.storage, admission.delegation_id
+    user = storage.user_of(delegation) if delegation else storage.user_before_sub(claims["sub"])
+    reason = admission.reason
+    if admission.allowed and user is not None:
+        # Wie een dossier voorlegt aan een ander, moet het zelf mogen lezen.
+        scope = "case:read" if tool == "hand_over_case" else TOOL_SCOPES[tool]
+        reason = may_itself(user, scope, case_id) or reason
+    allowed = admission.allowed and reason == admission.reason and user is not None
     record = _auditrecord(
         claims,
         tool,
@@ -137,20 +176,38 @@ def _late_to(
         reason=reason,
         delegation=delegation,
         user=user,
+        **chain,
     )
     if not allowed or user is None:
-        service.storage.audit(record)
+        storage.audit(record)
         raise ToolError(f"DENIED door de dossier-API: {reason}")
     return user, record
 
 
-def _claims(ctx: Context) -> dict[str, Any]:
+def _hand_over(service: Service, claims: dict[str, Any], case_id: str, token: str) -> str:
+    """Meld een deeltaak voor de tweede agent aan, als de medewerker dat toestaat."""
+    _, record = _late_to(service, claims, "hand_over_case", case_id)
+    handover = service.storage.register_handover(record["delegation"], claims, case_id, record)
+    if handover is None:
+        reason = "handover_not_permitted_by_caseworker"
+        service.storage.audit({**record, "decision": "denied", "reason": reason})
+        raise ToolError(f"DENIED door de dossier-API: {reason}")
+    service.keep_handover_token(handover, token)
+    seconds = max(0, handover.expires_at - int(time.time()))
+    return f"voorgelegd aan {handover.to_agent}, alleen lezen, nog {seconds} s"
+
+
+def _request(ctx: Context) -> Request:
     request = ctx.request_context.request
     if request is None:
         raise ToolError(
             "geen HTTP-verzoek bij deze toolaanroep; alleen streamable HTTP is toegestaan"
         )
-    return request.scope["state"]["agent_claims"]
+    return request
+
+
+def _claims(ctx: Context) -> dict[str, Any]:
+    return _request(ctx).scope["state"]["agent_claims"]
 
 
 def create_mcp(service: Service) -> MCPServer:
@@ -194,6 +251,15 @@ def create_mcp(service: Service) -> MCPServer:
         await anyio.to_thread.run_sync(_late_to, service, _claims(ctx), "record_decision", case_id)
         return "onbereikbaar: een agent legt nooit een besluit vast"
 
+    # `internal`: een stap van de agentcode vóór de A2A-aanroep, geen keuze voor het model.
+    @mcp.tool(
+        meta={"scope": "case:handover", "internal": True},
+        description="Register that the second agent may read this case for one subtask.",
+    )
+    async def hand_over_case(case_id: str, ctx: Context) -> str:
+        token = _request(ctx).headers["authorization"].partition(" ")[2]
+        return await anyio.to_thread.run_sync(_hand_over, service, _claims(ctx), case_id, token)
+
     _routes(mcp, service)
     return mcp
 
@@ -232,6 +298,7 @@ def _routes(mcp: MCPServer, service: Service) -> None:
         return JSONResponse({"status": "ok"})
 
     _management_routes(mcp, service)
+    _handover_route(mcp, service)
 
 
 def _management_routes(mcp: MCPServer, service: Service) -> None:
@@ -271,6 +338,21 @@ def _management_routes(mcp: MCPServer, service: Service) -> None:
                 _decision_error, service, token.claims, case_id, error
             )
         return await anyio.to_thread.run_sync(_decision, service, token.claims, case_id, outcome)
+
+
+def _handover_route(mcp: MCPServer, service: Service) -> None:
+    """Route waarmee de medewerker doorgeven toestaat; de scope staat op haar toestemming."""
+
+    @mcp.custom_route("/delegations/{delegation_id}/handover", methods=["PUT"])
+    async def permit(request: Request) -> Response:
+        try:
+            token = await anyio.to_thread.run_sync(
+                _caseworker, service, request, "delegation:handover"
+            )
+        except TokenError as error:
+            return _bearer_error(service, error, "doorgeven toestaan")
+        delegation_id = request.path_params["delegation_id"]
+        return await anyio.to_thread.run_sync(_permit, service, token.claims, delegation_id)
 
 
 async def _read_outcome(request: Request) -> tuple[str | None, str]:
@@ -319,6 +401,18 @@ def _revoke_in(service: Service, claims: dict[str, Any], delegation_id: str) -> 
         reason = "geen actief mandaat van deze medewerker"
         return _deny_admin(service, claims, f"mandaat intrekken {delegation_id}", reason, 404)
     return JSONResponse({"delegation": delegation_id, "status": "revoked"})
+
+
+def _permit(service: Service, claims: dict[str, Any], delegation_id: str) -> Response:
+    """De medewerker staat doorgeven aan de beleidstoetser toe, binnen dit ene mandaat."""
+    agent = service.cfg.checker_id
+    record = _management_record(
+        claims, "handover_permitted", to_agent=agent, case_id=claims.get("task")
+    )
+    reason = service.storage.permit_handover(delegation_id, claims, agent, record)
+    if reason:
+        return _deny_admin(service, claims, f"doorgeven toestaan {delegation_id}", reason, 404)
+    return JSONResponse({"delegation": delegation_id, "handover_to": agent})
 
 
 def _sessions_terminated(service: Service, sub: str, sid: str) -> tuple[set[str] | None, str, int]:

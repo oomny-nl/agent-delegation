@@ -36,9 +36,10 @@ Een agent wordt als identiteit even serieus behandeld als een medewerker:
 Een publieke repo met een werkende demo in één commando (`make demo`). Een LangGraph-agent
 werkt via MCP op een dossier-API van een fictieve gemeente. In het tweede scenario simuleert de
 demo een agent die een ingevoegde instructie uit een dossier volgt, en de grens houdt: Keycloak weigert het token
-voor een besluit, en de API weigert het dossier buiten het mandaat.
+voor een besluit, en de API weigert het dossier buiten het mandaat. Een tweede agent mag dat ene
+dossier pas lezen als de medewerker dat toestaat.
 
-56 integratietests tegen de echte keten. Een dreigingsmodel tegen de OWASP Top 10 for Agentic
+83 integratietests tegen de echte keten. Een dreigingsmodel tegen de OWASP Top 10 for Agentic
 Applications 2026 en de OWASP Non-Human Identities Top 10, met per risico de status en de tests. Een
 eerlijke paragraaf over wat dit niet oplost.
 

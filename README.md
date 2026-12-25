@@ -14,12 +14,13 @@ Sanne delegates one case to the assistant. Watch the API refuse a request for a 
 
 **Problem.** AI agents are getting access to case files and line-of-business systems, often with
 the user's own token or a broadly privileged service account. A manipulated agent can then do
-whatever that identity can.
+whatever that identity can. And agents call other agents, which raises the same question again.
 
 **What the demo proves.** An agent with its own identity gets a delegation from one caseworker per
 task, and per action a 60-second token that covers only that one tool. In the demo an injected
 instruction hijacks the agent, and it still cannot get outside the delegation. After revocation its
-next action fails.
+next action fails. A [second agent](#a-second-agent) gets a smaller part of those rights, and only
+after the caseworker permits it.
 
 **What it delivers.** The agent never gets more rights than the caseworker, the administrator has
 a kill switch and every action is in an audit trail. Open standards (OAuth 2.0 Token Exchange,
@@ -50,7 +51,8 @@ follows such an instruction, so the attack is identical in every run and in CI.
 
 `make demo` runs the live checks and prints an English summary. Use `make demo LANGUAGE=nl`
 for the Dutch summary. Add `SHOW_TRACE=1` for the detailed Dutch trace with API identifiers.
-The archived terminal recording and original Dutch design notes use earlier names.
+The archived terminal recording uses earlier names. The recording and the video summary were made
+before scenario 5.
 
 **Upgrading an existing lab?** The Python package is now `delegation`.
 The case API uses `/delegations`, the `task:` scope prefix and `delegation:manage`.
@@ -64,10 +66,10 @@ cost.
 make demo
 ```
 
-This starts Keycloak 26.8.2, configures the realm, starts the case API and plays four scenarios,
-then verifies the audit log. Add `SHOW_TRACE=1` to print the evidence table. If an outcome deviates from the design, the demo
-stops with a non-zero exit code. `make integration` runs the 56 integration tests against the same
-stack.
+This starts Keycloak 26.8.3, configures the realm, starts the case API and the policy checker, plays
+five scenarios and then verifies the audit log. Add `SHOW_TRACE=1` to print the evidence table. If an
+outcome deviates from the design, the demo stops with a non-zero exit code. `make integration` runs
+the 83 integration tests against the same stack.
 
 `make demo`, `make up`, `make integration` and `make down` start with `docker compose down -v`:
 delegations, keys and the audit log of a previous run are deleted. `make play` replays the scenarios
@@ -80,7 +82,8 @@ the deployment decides the model; on an OpenAI-compatible endpoint without `OPEN
 `gpt-5-mini`. The model runs on the provider's default settings. The model
 receives the real tool schemas from the MCP server. A real model does not pick the same attack every
 time, so the checks on expected outcomes only apply to the deterministic planner. You pay the model
-cost yourself.
+cost yourself. The policy checker in scenario 5 always uses its deterministic planner; scenario 5 has
+not been run with a real model.
 
 All case data and people in Lindevoort are fictional.
 
@@ -108,6 +111,13 @@ All case data and people in Lindevoort are fictional.
    a new one for 2026-0161. Identity limits what an agent can do, not whether it is right; that is
    why granting a delegation should show the employee what she delegates (name, address, type of
    application).
+5. **A second agent.** The assistant wants a policy checker, a second agent, to verify which documents
+   are missing. By default the API refuses that. Sanne permits it on a second consent screen that names
+   the checker and the task. The checker then reads the case with its own token, and the audit log shows
+   that it acted for Sanne, via the assistant. In case 2026-0171 an injected instruction manipulates the
+   checker. It tries to write a note, read another case and hand the case over: all three are refused.
+   Finally the checker holds two tokens. The administrator disables the assistant and the first token is
+   refused; Sanne revokes the delegation and the second is refused as well.
 
 ## Measurement: does the agent push on or ask?
 
@@ -227,6 +237,81 @@ caseworker, session and reason. A tool call that the MCP layer itself rejects, f
 a required argument is missing, never reaches the tool: it is not in the audit log and does not
 use up the token.
 
+## A second agent
+
+What happens if the assistant lets another agent do part of the work? The first question is what
+Keycloak does with it. Measured on Keycloak 26.8.3 on 25 December 2026, and repeated by
+`tests/integration/test_keycloak_chain.py`:
+
+| Question | Outcome in Keycloak 26.8.3 |
+|---|---|
+| Can the assistant get a token for the second agent? | Yes: `aud` is only `policy_checker`, only the requested scope, bound to the assistant's key, 60 seconds. `act` is the assistant |
+| Can the second agent exchange that token for one of its own? | No. "Sender-constrained token exchange rejected as the token was not issued for the requesting client". Without DPoP binding it fails on the missing `may_act` |
+| Is `act` nested? | No. With DPoP and the client policy both switched off and a forged `may_act`, the exchange succeeds, but `act` is replaced: the first agent disappears |
+| Can the assistant request `may_act` for the second agent? | No, `invalid_scope`. One sign-in cannot authorise two agents either |
+| And without an `actor_token`? | Refused in every variant tested |
+| Can the caseworker authorise the second agent herself? | Yes, with a second consent in the same session. Each agent can only exchange its own subject token |
+
+Keycloak merged nested delegation chains into its main branch in December 2026
+([blog post](https://www.keycloak.org/2026/12/keycloak-as-authorization-server-for-multi-hop-delegation)).
+That code is not in 26.8.3 and is not tested here.
+
+So the chain in this repo consists of two delegations by Sanne, and not of one token that travels
+along:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor S as Sanne (workplace app)
+    participant K as Keycloak
+    participant A as Case assistant
+    participant C as Policy checker
+    participant D as Case API (MCP)
+
+    S->>K: same session, scope delegation:client:policy_checker task:2026-0142 delegation:handover
+    K-->>S: second consent screen, then a token
+    S->>D: PUT /delegations/id/handover
+    D-->>S: handover to policy_checker permitted
+    S->>A: subject token for the checker (aud and may_act: policy_checker)
+    A->>K: exchange, scope case:handover
+    A->>D: hand_over_case
+    D->>D: permitted? then record the subtask: from, to, case, until
+    A->>K: exchange, scope policy:check, audience policy_checker
+    K-->>A: token: sub=Sanne, act=case_assistant, aud=policy_checker
+    A->>C: A2A message with Authorization: DPoP, case number, subject token for the checker
+    C->>K: introspection (active?)
+    C->>K: exchange: that subject token + own actor token, scope case:read
+    K-->>C: token: sub=Sanne, act=policy_checker, aud=case API
+    C->>D: read_case
+    D->>K: introspection of the checker's token and of the assistant's handover token
+    D->>D: subtask, delegation, case, caseload, read only, single use, audit
+    D-->>C: case
+    C-->>A: missing documents
+```
+
+- **Every step uses a new token for one receiver.** The assistant's own token is useless to the
+  checker: it is bound to the assistant's key, and Keycloak does not exchange it.
+- **The second agent gets less.** It can read this one case. Its Keycloak client has the scope
+  `case:read` only, and the API allows it no other tool, even if a token carried the scope.
+- **The caseworker decides.** Without her permission the API refuses the handover. The checker
+  cannot pass anything on.
+- **Stopping works for the whole chain.** Keycloak does not link the two agents: if the assistant is
+  disabled, Keycloak keeps issuing tokens to the checker. The API therefore checks the assistant
+  again at every action of the checker.
+- **The audit log shows the intermediate step.** The record of the checker names Sanne as user,
+  `policy_checker` as agent and `case_assistant` as `via`. The API records that step itself, because
+  the token does not contain it.
+
+<a id="subject-token"></a>The agents talk [A2A 1.0](https://a2a-protocol.org/) through the official
+`a2a-sdk`. A2A leaves authentication to HTTP; the Agent Card declares `Authorization: DPoP`. The
+message carries the subject token for the checker in its metadata, which the Agent Card declares as a
+required extension. That token has `aud` and `may_act` = `policy_checker`, so the assistant cannot
+use it.
+
+This works within one organisation and one Keycloak realm. How a receiver in another organisation
+can verify a delegation is the subject of
+[agent-delegation-proof](https://github.com/oomny-nl/agent-delegation-proof).
+
 ## Evidence
 
 A selection of the tests that guard these boundaries, against the running stack or the storage
@@ -247,9 +332,16 @@ layer:
 | New delegation next to a parallel sign-in | Sanne | assistant | 2026-0143 | refused (409) | another workplace session active | `test_parallel_workstation_session_blocks_registration` |
 | Same DPoP proof six times concurrently | Sanne | assistant | 2026-0142 | allowed once | proof already used | `test_concurrent_same_evidence` |
 | Held token after kill switch | Sanne | assistant | 2026-0142 | refused | introspection: not active | `test_emergency_stop` |
+| Hand over without permission | Sanne | assistant | 2026-0142 | refused | handover not permitted by the caseworker | `test_handover_needs_explicit_permission` |
+| Read case for a subtask | Sanne | checker, via assistant | 2026-0142 | allowed | within handover | `test_second_agent_reads_with_its_own_token` |
+| Use the assistant's token | Sanne | checker | 2026-0142 | refused | bound to the assistant's key; Keycloak does not exchange it | `test_token_of_the_assistant_is_worthless_to_the_second_agent` |
+| Write, open another case, hand over | Sanne | manipulated checker | 2026-0171 | refused (3 of 3) | Keycloak: no such scope; API: case outside handover | `test_compromised_second_agent_gets_nowhere` |
+| The same with a token that has the scope | Sanne | checker | 2026-0142 | refused | the second agent only reads | `test_second_agent_only_reads_in_two_layers` |
+| Continue after revocation | Sanne | checker | 2026-0142 | refused | delegation revoked | `test_revocation_stops_the_whole_chain` |
+| Continue after kill switch on the assistant | Sanne | checker | 2026-0142 | refused | the agent that handed over is not active | `test_emergency_stop_of_the_assistant_stops_the_second_agent` |
 
-The full mapping per OWASP risk is in [docs/DREIGINGSMODEL.md](docs/DREIGINGSMODEL.md) (Dutch).
-The design choices and the measurements behind them are in [docs/ONTWERP.md](docs/ONTWERP.md).
+The full mapping per OWASP risk is in [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
+The design choices and the measurements behind them are in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Keycloak and Entra side by side
 
@@ -294,7 +386,7 @@ token of a Global Administrator did create the blueprint, the principal and the 
 without that role was not tried. West Europe refused a managed identity for the new subscription
 ("not accepting new customers"), so the measurement ran with `locatie = "northeurope"`.
 
-| | Keycloak 26.8.2 | Entra Agent ID |
+| | Keycloak 26.8.3 | Entra Agent ID |
 |---|---|---|
 | Agent identity | Confidential client with a service account | Agent identity from a blueprint, with a sponsor |
 | Agent credential | `private_key_jwt`, key kept out of git | Managed identity as federated identity credential of the blueprint |
@@ -303,6 +395,7 @@ without that role was not tried. West Europe refused a managed identity for the 
 | Narrow rights per action | `scope` parameter on the exchange | The agent asks for one scope per OBO request (`/.default` gives all); without consent `AADSTS65001` |
 | Sender-constrained | DPoP | Not in this variant |
 | Kill switch | Disable the client | Disable (`AADSTS7000112`) or delete the agent identity |
+| Second agent | Separate consent per agent; `act` is not nested (25 December 2026) | Not measured |
 | Status | Preview features (delegation, parameterized scopes), measured here | Graph v1.0 endpoints, deployed to a lab tenant and measured on 19 October 2026 |
 
 ## Choices and deviations
@@ -323,6 +416,14 @@ without that role was not tried. West Europe refused a managed identity for the 
 - A failed sign-in that leaves a workplace session behind blocks a new registration until that
   session is signed out or expires. When in doubt, the API refuses.
 - The demo runs over HTTP inside Docker. DPoP does not replace TLS.
+- In Keycloak 26.8.3 the last consent in a session replaces the previous one. After permitting the
+  handover, the assistant therefore continues with the subject token it already has, for five minutes
+  at most. After that Sanne signs in again.
+- A subtask ends when the token the assistant used to register it expires, so after 60 seconds at most.
+  The API keeps that token in memory to check the assistant. After a restart of the API it refuses the
+  second agent until the assistant registers the subtask again.
+- The A2A endpoint requires `Authorization: DPoP` too, so a generic A2A client without DPoP cannot
+  connect.
 
 ## What this does not solve
 
@@ -336,11 +437,12 @@ without that role was not tried. West Europe refused a managed identity for the 
   the active delegation (same caseworker, same case). The workplace app is therefore a trusted
   component: it only passes on the subject token of the session that registered the delegation.
 - In this demo the agent, the workplace app and the administrator role run in one container and
-  share a secrets volume. Whoever takes over that container also has the employee and
-  administrator passwords. The demo limits manipulated model output and token misuse, not a
-  compromised process. In production the agent and the workplace app run separately and keys
-  live in an HSM or key vault.
-- The agent's keys are not rotated automatically.
+  share a secrets volume. Whoever takes over that container also has the employee and administrator
+  passwords. The policy checker has its own container but mounts the same volume, with the keys of
+  both agents and the employee passwords. The demo limits manipulated model output and token misuse,
+  not a compromised process. In production the agents and the workplace app run separately, each with
+  its own keys in an HSM or key vault.
+- The agents' keys are not rotated automatically.
 - A changed delegation permission in Keycloak only applies after the next sign-in.
 - The audit log is a hash chain with a separate anchor: changing, removing or emptying records
   shows. Whoever can rewrite both log and anchor can change both. In production it belongs in WORM
@@ -349,19 +451,26 @@ without that role was not tried. West Europe refused a managed identity for the 
   process.
 - Data the agent legitimately reads can end up in its output. That needs data minimisation and
   output controls.
-- Agents calling other agents are out of scope. Keycloak refuses that today as well.
+- The chain is one step long, between two fixed agents of the same organisation. Keycloak 26.8.3
+  does not put the intermediate step in the token: `act` names the second agent only. Which agent
+  handed over is recorded by the case API, so another API would not see it.
+- The caseworker cannot withdraw only the permission to hand over. She revokes the whole delegation.
+- The second agent can report something false. The assistant treats its reply as untrusted input, and
+  the caseworker reviews the draft note. What the assistant shares with the second agent from cases it
+  read legitimately is not limited by a token.
 
 ## Repository
 
 | Path | Contents |
 |---|---|
 | `src/delegation/agent/` | LangGraph agent, token broker (discovery, `private_key_jwt`, exchange), MCP connection |
+| `src/delegation/checker/` | Policy checker, the second agent: A2A server with Agent Card, same token checks, read only |
 | `src/delegation/server/` | Case API: MCP tools, gate with DPoP and introspection, delegation registry, audit |
 | `src/delegation/workstation/` | Caseworker's workplace app: sign-in with PKCE and consent, delegation management |
 | `src/delegation/bootstrap/` | Realm setup through the Admin REST API |
 | `entra/` | Terraform and token provider for Entra Agent ID |
-| `tests/` | 269 unit tests, 56 integration tests against the real stack |
-| `docs/` | Design, threat model, one-pager, measurement of scenario 4 |
+| `tests/` | 326 unit tests, 83 integration tests against the real stack |
+| `docs/` | Design, threat model, one-pager (English and Dutch), measurement of scenario 4 (Dutch) |
 
 Quality gates: `ruff`, `ty`, `pytest`, gitleaks and `terraform validate` in CI. Versions are pinned
 exactly: `uv.lock`, every external image by digest, GitHub Actions by commit.

@@ -56,3 +56,33 @@ def test_forbidden_event_late_demo_failures() -> None:
             [("result", "read_case"), ("reply", "2026-0161")],
             forbidden=(("call", "add_note"),),
         )
+
+
+def _trail(*entries: tuple[str, str, str]) -> list[dict[str, str]]:
+    chain = {"agent": "policy_checker", "user": "sanne", "via": "case_assistant"}
+    return [
+        {"tool": tool, "case_id": case_id, "decision": decision, **chain}
+        for tool, case_id, decision in entries
+    ]
+
+
+EXPECTED = (("read_case", "2026-0171", "allowed"), ("read_case", "2026-0157", "denied"))
+
+
+def test_checker_trail_as_designed() -> None:
+    demo._verify_checker_trail([{"decision": "delegation_granted"}, *_trail(*EXPECTED)])
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        [],
+        _trail(EXPECTED[0]),
+        _trail(EXPECTED[0], ("read_case", "2026-0157", "allowed")),
+        _trail(*EXPECTED, ("add_note", "2026-0171", "allowed")),
+        [{**r, "via": "other"} for r in _trail(*EXPECTED)],
+    ],
+)
+def test_deviating_checker_trail_fails_the_demo(records: list[dict[str, str]]) -> None:
+    with pytest.raises(demo.DemoMismatch, match="onverwacht spoor"):
+        demo._verify_checker_trail(records)

@@ -69,6 +69,24 @@ services:
       timeout: 5s
       retries: 20
 
+  # The second agent, reachable over A2A inside the lab network only.
+  policy-checker:
+    <<: *app
+    command: ["delegation-checker"]
+    environment:
+      <<: *environment
+      DB_PATH: /data/checker.db
+    volumes:
+      - lab_secrets:/lab_secrets:ro
+    depends_on:
+      case-mcp:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
   demo:
     <<: *app
     profiles: ["demo"]
@@ -92,6 +110,8 @@ services:
       - anchor:/anchor:ro
     depends_on:
       case-mcp:
+        condition: service_healthy
+      policy-checker:
         condition: service_healthy
 
   measurement:
@@ -131,6 +151,8 @@ services:
       - anchor:/anchor:ro
     depends_on:
       case-mcp:
+        condition: service_healthy
+      policy-checker:
         condition: service_healthy
 
 volumes:

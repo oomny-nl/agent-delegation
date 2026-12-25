@@ -109,12 +109,14 @@ class Broker:
         clientsleutel: Sleutel voor `private_key_jwt`.
         dpop: DPoP-sleutel van de agent.
         meta: Resultaat van discovery.
+        kid: Sleutel-id van de clientsleutel in de JWKS bij Keycloak.
     """
 
     agent_id: str
     client_key: ec.EllipticCurvePrivateKey
     dpop: DPoPKey
     meta: Metadata
+    kid: str = AGENT_KID
     _actor: tuple[str, float] | None = field(default=None, init=False)
 
     def _assertion(self) -> str:
@@ -127,18 +129,21 @@ class Broker:
             "iat": now,
             "exp": now + 60,
         }
-        return jwt.encode(claims, self.client_key, algorithm="ES256", headers={"kid": AGENT_KID})
+        return jwt.encode(claims, self.client_key, algorithm="ES256", headers={"kid": self.kid})
+
+    def credentials(self) -> dict[str, str]:
+        """Formuliervelden waarmee de agent zich bij Keycloak bekendmaakt (private_key_jwt)."""
+        return {
+            "client_id": self.agent_id,
+            "client_assertion_type": ASSERTION_TYPE,
+            "client_assertion": self._assertion(),
+        }
 
     def _post(self, data: dict[str, str]) -> dict[str, Any]:
         url = self.meta.token_endpoint
         reply = httpx2.post(
             url,
-            data={
-                "client_id": self.agent_id,
-                "client_assertion_type": ASSERTION_TYPE,
-                "client_assertion": self._assertion(),
-                **data,
-            },
+            data={**self.credentials(), **data},
             headers={"DPoP": self.dpop.evidence("POST", url)},
             timeout=30,
         )
@@ -159,12 +164,16 @@ class Broker:
         self._actor = (reply["access_token"], time.time() + int(reply["expires_in"]))
         return self._actor[0]
 
-    def delegated(self, subject_token: str, scope: str) -> DelegatedToken:
-        """Wissel het subject token van de medewerker in voor een token voor één toolactie.
+    def delegated(
+        self, subject_token: str, scope: str, audience: str | None = None
+    ) -> DelegatedToken:
+        """Wissel het subject token van de medewerker in voor een token voor één actie.
 
         Args:
             subject_token: Token van de medewerker met `may_act` voor deze agent.
-            scope: De ene scope die de tool nodig heeft.
+            scope: De ene scope die de actie nodig heeft.
+            audience: clientId van een andere ontvanger dan de dossier-API, bijvoorbeeld een
+                tweede agent. Elk token heeft precies één ontvanger.
 
         Returns:
             Het gedelegeerde token.
@@ -172,19 +181,19 @@ class Broker:
         Raises:
             MandaatGeweigerd: Als Keycloak de exchange weigert (bijvoorbeeld `invalid_scope`).
         """
-        reply = self._post(
-            {
-                "grant_type": TOKEN_EXCHANGE,
-                "subject_token": subject_token,
-                "subject_token_type": ACCESS_TOKEN_TYPE,
-                "actor_token": self.actor_token(),
-                "actor_token_type": ACCESS_TOKEN_TYPE,
-                "requested_token_type": ACCESS_TOKEN_TYPE,
-                "scope": scope,
-                "audience": self.meta.resource,
-                "resource": self.meta.resource,
-            }
-        )
+        request = {
+            "grant_type": TOKEN_EXCHANGE,
+            "subject_token": subject_token,
+            "subject_token_type": ACCESS_TOKEN_TYPE,
+            "actor_token": self.actor_token(),
+            "actor_token_type": ACCESS_TOKEN_TYPE,
+            "requested_token_type": ACCESS_TOKEN_TYPE,
+            "scope": scope,
+            "audience": audience or self.meta.resource,
+        }
+        if audience is None:
+            request["resource"] = self.meta.resource
+        reply = self._post(request)
         value = reply["access_token"]
         claims = jwt.decode(value, options={"verify_signature": False})
         return DelegatedToken(value, reply.get("scope", scope), claims["jti"], claims["exp"])

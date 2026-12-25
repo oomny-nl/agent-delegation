@@ -1,10 +1,11 @@
-"""Fixtures voor integratietests tegen de echte compose-keten (Keycloak en dossier-mcp)."""
+"""Fixtures voor integratietests tegen de echte compose-keten (Keycloak, API en agents)."""
 
 from __future__ import annotations
 
 import os
 import time
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -15,7 +16,7 @@ from delegation.agent.broker import Broker, DelegatedToken, discover
 from delegation.bootstrap.keycloak import admin_client
 from delegation.config import Settings
 from delegation.dpop import DPoPKey
-from delegation.lab_secrets import LabSecrets
+from delegation.lab_secrets import CHECKER_KID, LabSecrets
 from delegation.workstation.session import Workstation, WorkstationError
 
 MCP_HEADERS = {
@@ -47,6 +48,50 @@ def broker(cfg: Settings, lab_secrets: LabSecrets) -> Broker:
         lab_secrets.agent_dpop(),
         discover(cfg.resource_url),
     )
+
+
+@pytest.fixture(scope="session")
+def checker(cfg: Settings, lab_secrets: LabSecrets) -> Broker:
+    """De tokenmakelaar van de tweede agent, met diens eigen sleutels."""
+    return Broker(
+        cfg.checker_id,
+        lab_secrets.checker_client_key(),
+        lab_secrets.checker_dpop(),
+        discover(cfg.resource_url),
+        CHECKER_KID,
+    )
+
+
+@contextmanager
+def changed_client(
+    admin: httpx2.Client, cfg: Settings, client_id: str, **changes: Any
+) -> Generator[None]:
+    """Wijzig een client tijdelijk in Keycloak en zet hem daarna terug."""
+    path = f"/{cfg.realm}/clients"
+    client = admin.get(path, params={"clientId": client_id}).json()[0]
+    attributes = {**client["attributes"], **changes.pop("attributes", {})}
+    changed = {**client, **changes, "attributes": attributes}
+    admin.put(f"{path}/{client['id']}", json=changed).raise_for_status()
+    try:
+        yield
+    finally:
+        admin.put(f"{path}/{client['id']}", json=client).raise_for_status()
+
+
+@contextmanager
+def linked_scope(
+    admin: httpx2.Client, cfg: Settings, client_id: str, scope: str
+) -> Generator[None]:
+    """Koppel een scope tijdelijk aan een client, als proef op de laag erachter."""
+    path = f"/{cfg.realm}/clients"
+    client = admin.get(path, params={"clientId": client_id}).json()[0]
+    scopes = {s["name"]: s["id"] for s in admin.get(f"/{cfg.realm}/client-scopes").json()}
+    link = f"{path}/{client['id']}/optional-client-scopes/{scopes[scope]}"
+    admin.put(link).raise_for_status()
+    try:
+        yield
+    finally:
+        admin.delete(link).raise_for_status()
 
 
 @dataclass

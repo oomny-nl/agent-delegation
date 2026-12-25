@@ -42,6 +42,10 @@ class AgentAuth(httpx2.Auth):
             self._protocol = self.broker.delegated(self.subject_token, "case:read")
         return self._protocol.value
 
+    def prepare(self) -> None:
+        """Haal het protocoltoken vooraf op, zodat een weigering direct bij de aanroeper komt."""
+        self._protocol_token()
+
     def auth_flow(self, request: httpx2.Request) -> Generator[httpx2.Request, httpx2.Response]:
         """Voeg token en bewijs toe aan het verzoek."""
         method = None
@@ -71,6 +75,7 @@ class AgentAuth(httpx2.Auth):
 async def connect(broker: Broker, subject_token: str) -> AsyncGenerator[tuple[Client, AgentAuth]]:
     """Open een MCP-sessie met de dossier-API namens de medewerker."""
     auth = AgentAuth(broker, subject_token)
+    auth.prepare()
     async with (
         httpx2.AsyncClient(auth=auth, timeout=30) as http,
         Client(streamable_http_client(broker.meta.resource, http_client=http)) as client,

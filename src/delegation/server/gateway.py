@@ -35,7 +35,9 @@ def _header_text(text: str) -> str:
     return "".join(t for t in ascii_text.replace('"', "'") if " " <= t <= "~" and t != "\\")
 
 
-def challenge(schema: str, error: TokenError, metadata_url: str, scope: str | None = None) -> str:
+def challenge(
+    schema: str, error: TokenError, metadata_url: str | None, scope: str | None = None
+) -> str:
     """Bouw een WWW-Authenticate-waarde (RFC 6750 §3, RFC 9449 §7.1, RFC 9728 §5.1)."""
     description = _header_text(error.reason)
     parts = [f'error="{error.code}"', f'error_description="{description}"']
@@ -43,7 +45,8 @@ def challenge(schema: str, error: TokenError, metadata_url: str, scope: str | No
         parts.insert(0, f'algs="{DPOP_ALGS}"')
     if scope:
         parts.append(f'scope="{scope}"')
-    parts.append(f'resource_metadata="{metadata_url}"')
+    if metadata_url:
+        parts.append(f'resource_metadata="{metadata_url}"')
     return f"{schema} " + ", ".join(parts)
 
 

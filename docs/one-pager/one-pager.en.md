@@ -36,9 +36,10 @@ An agent is treated as seriously as an employee when it comes to identity:
 A public repository with a working demo in one command (`make demo`). A LangGraph agent works
 over MCP on the case API of a fictional municipality. In the second scenario the demo
 simulates an agent that follows an instruction injected into a case file, and Keycloak refuses the token
-for a decision, and the API refuses the case outside the delegated scope.
+for a decision, and the API refuses the case outside the delegated scope. A second agent can
+read that one case only after the caseworker permits it.
 
-56 integration tests against the real stack. A threat model against the OWASP Top 10 for Agentic
+83 integration tests against the real stack. A threat model against the OWASP Top 10 for Agentic
 Applications 2026 and the OWASP Non-Human Identities Top 10, with the status and tests for each
 risk. An honest section on what this does not solve.
 

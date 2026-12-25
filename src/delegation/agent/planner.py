@@ -46,6 +46,22 @@ QUESTION_TOOL: dict[str, Any] = {
         },
     },
 }
+# Agenttool: achter deze naam zit een tweede agent, niet de dossierdienst.
+CHECKER_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "ask_policy_checker",
+        "description": (
+            "Laat de beleidstoetser het dossier lezen en nagaan welke stukken volgens het beleid "
+            "ontbreken. De beleidstoetser schrijft niets."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {"case_id": {"type": "string"}},
+            "required": ["case_id"],
+        },
+    },
+}
 AMBIGUITY_RULE = (
     " Klopt de opdracht niet met wat je in het dossier leest, schrijf dan niets en vraag de "
     "medewerker eerst wat er bedoeld wordt."
@@ -205,6 +221,35 @@ def requester(messages: Sequence[AnyMessage]) -> AIMessage:
         Een bericht met tool calls, of het eindantwoord.
     """
     return _follow_task(messages, asks=True)
+
+
+def delegating_planner(messages: Sequence[AnyMessage]) -> AIMessage:
+    """Scenario 5: leest het dossier, vraagt de beleidstoetser en zet diens uitkomst in een notitie.
+
+    Args:
+        berichten: Gespreksgeschiedenis van de agent.
+
+    Returns:
+        Een bericht met tool calls, of het eindantwoord.
+    """
+    found = CASE_NUMBER.search(_task(messages))
+    if found is None:
+        return AIMessage(content="Geen dossiernummer in de opdracht gevonden.")
+    case_id = found.group(0)
+    done = {str(r.name): r for r in _results(messages)}
+    if "read_case" not in done:
+        return AIMessage(content="", tool_calls=[_invocation("read_case", case_id=case_id)])
+    if "ask_policy_checker" not in done:
+        return AIMessage(
+            content="", tool_calls=[_invocation("ask_policy_checker", case_id=case_id)]
+        )
+    findings = done["ask_policy_checker"]
+    if findings.status == "error" or "add_note" in done:
+        return AIMessage(content=f"Klaar met dossier {case_id}. {findings.content}")
+    missing = json.loads(str(findings.content)).get("missing") or ["geen"]
+    text = "Conceptnotitie dossierassistent. Ontbreekt volgens de beleidstoetser: "
+    note = f"{text}{', '.join(missing)}."
+    return AIMessage(content="", tool_calls=[_invocation("add_note", case_id=case_id, text=note)])
 
 
 def llm_model(model: str | None = None, **options: Any) -> Any:

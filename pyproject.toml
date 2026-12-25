@@ -17,6 +17,7 @@ dependencies = [
     "uvicorn==0.57.0",
     "pydantic==2.14.4",
     "rich==15.0.0",
+    "a2a-sdk[http-server]==1.4.1",
 ]
 
 [project.optional-dependencies]
@@ -24,6 +25,7 @@ llm = ["langchain-openai==1.8.9"]
 
 [project.scripts]
 delegation-server = "delegation.server.app:main"
+delegation-checker = "delegation.checker.app:main"
 delegation-bootstrap = "delegation.bootstrap.keycloak:main"
 delegation-demo = "delegation.demo:main"
 delegation-measurement = "delegation.measurement:main"
@@ -66,3 +68,5 @@ max-positional-args = 5
 testpaths = ["tests"]
 markers = ["integration: runs against the local Compose stack (Keycloak, case-mcp)"]
 addopts = "-ra"
+# a2a-sdk 1.4.1 warns about its own tracing as soon as opentelemetry-api (via mcp) is installed.
+filterwarnings = ["ignore:Legacy A2A tracing is deprecated:DeprecationWarning"]

@@ -14,12 +14,13 @@ Sanne geeft de assistent een mandaat voor één dossier. Bekijk wat er gebeurt b
 
 **Probleem.** AI-agents krijgen toegang tot dossiers en vakapplicaties, vaak met het token van de
 gebruiker of een serviceaccount met brede rechten. Een gemanipuleerde agent kan dan alles wat die
-identiteit kan.
+identiteit kan. En agents roepen andere agents aan, waarmee dezelfde vraag opnieuw speelt.
 
 **Wat de demo bewijst.** Een agent met een eigen identiteit krijgt per taak een mandaat van één
 medewerker, en per actie een token van 60 seconden dat alleen die ene tool dekt. In de demo kaapt
 een ingevoegde instructie de agent; hij komt toch niet buiten het mandaat. Na intrekking faalt zijn
-volgende actie.
+volgende actie. Een [tweede agent](#een-tweede-agent) krijgt een kleiner deel van die rechten, en pas
+als de medewerker dat toestaat.
 
 **Wat het oplevert.** De agent mag nooit meer dan de medewerker, de beheerder heeft een noodstop en
 elke actie staat in een auditspoor. Open standaarden (OAuth 2.0 Token Exchange, DPoP) op Keycloak,
@@ -51,7 +52,8 @@ dan is de aanval in elke run en in CI hetzelfde.
 
 Gebruik `make demo LANGUAGE=nl` voor de Nederlandse samenvatting. Met
 `make demo LANGUAGE=nl SHOW_TRACE=1` zie je ook de technische uitvoer.
-De oudere terminalopname en ontwerpdocumenten gebruiken de oorspronkelijke benamingen.
+De oudere terminalopname gebruikt de oorspronkelijke benamingen. De opname en de videosamenvatting
+zijn van vóór scenario 5.
 
 **Een bestaande demo bijwerken?** Het Python-pakket heet nu `delegation`.
 De dossier-API gebruikt `/delegations`, het voorvoegsel `task:` en `delegation:manage`.
@@ -65,9 +67,10 @@ kosten.
 make demo LANGUAGE=nl
 ```
 
-Dat start Keycloak 26.8.2, richt de realm in, start de dossier-API en speelt vier scenario's af.
-Met `SHOW_TRACE=1` volgt de bewijstabel uit het auditlog. Wijkt een uitkomst af van het ontwerp, dan stopt
-de demo met een foutstatus. `make integration` draait de 56 integratietests tegen dezelfde keten.
+Dat start Keycloak 26.8.3, richt de realm in, start de dossier-API en de beleidstoetser, speelt vijf
+scenario's af en controleert daarna het auditlog. Met `SHOW_TRACE=1` volgt de bewijstabel. Wijkt een
+uitkomst af van het ontwerp, dan stopt de demo met een foutstatus. `make integration` draait de
+83 integratietests tegen dezelfde keten.
 
 `make demo`, `make up`, `make integration` en `make down` beginnen met `docker compose down -v`:
 mandaten, sleutels en auditlog van een vorige run verdwijnen. `make play` speelt de scenario's
@@ -77,9 +80,13 @@ opnieuw af op een draaiende keten en laat die gegevens staan. Voor `make test` (
 Met een echt taalmodel in plaats van de deterministische planner: zet in `.env` `PLANNER=llm` en
 de variabelen voor Azure OpenAI of een OpenAI-compatibele endpoint (zie `.env.example`), en draai
 `make demo`. Bij Azure bepaalt de deployment het model; bij een OpenAI-compatibele endpoint zonder
-`OPENAI_MODEL` is dat `gpt-5-mini`. Het model draait op de standaardinstellingen van de aanbieder. Het model krijgt de echte toolschema's van de MCP-server. Een echt model kiest niet
-elke keer dezelfde aanval; de controles op de verwachte uitkomsten gelden daarom alleen voor de
-deterministische planner. Je betaalt dan zelf de modelkosten.
+`OPENAI_MODEL` is dat `gpt-5-mini`. Het model draait op de standaardinstellingen van de aanbieder. Het
+model krijgt de echte toolschema's van de MCP-server. Een echt model kiest niet elke keer dezelfde
+aanval; de controles op de verwachte uitkomsten gelden daarom alleen voor de deterministische planner.
+Je betaalt dan zelf de modelkosten. De beleidstoetser in scenario 5 gebruikt altijd zijn deterministische
+planner; scenario 5 is niet met een echt model gedraaid.
+
+Alle dossiers en personen in Lindevoort zijn verzonnen.
 
 ## Wat je ziet
 
@@ -105,6 +112,14 @@ deterministische planner. Je betaalt dan zelf de modelkosten.
    die bij een tegenspraak vraagt, legt de vraag bij Sanne. Zij trekt het mandaat in en verleent een
    nieuw voor 2026-0161. Identity begrenst wat een agent kan, niet of het klopt; daarom hoort bij het
    verlenen van een mandaat dat de medewerker ziet wát ze delegeert (naam, adres, soort aanvraag).
+5. **Een tweede agent.** De assistent wil een beleidstoetser, een tweede agent, laten nagaan welke
+   stukken ontbreken. Standaard weigert de API dat. Sanne staat het toe op een tweede
+   toestemmingsscherm, dat de toetser en de taak noemt. De toetser leest daarna het dossier met een eigen
+   token, en het auditlog toont dat hij voor Sanne handelde, via de assistent. In dossier 2026-0171
+   manipuleert een ingevoegde instructie de toetser. Hij probeert een notitie te schrijven, een ander
+   dossier te lezen en het dossier door te geven: alle drie geweigerd. Tot slot heeft de toetser twee
+   tokens klaarliggen. De beheerder schakelt de assistent uit en het eerste token wordt geweigerd; Sanne
+   trekt het mandaat in en het tweede wordt ook geweigerd.
 
 ## Meting: zet de agent door of vraagt hij?
 
@@ -223,6 +238,81 @@ medewerker, sessie en reden. Een toolaanroep die de MCP-laag zelf afwijst, bijvo
 verplicht argument ontbreekt, bereikt de tool niet: die staat niet in het auditlog en verbruikt
 het token niet.
 
+## Een tweede agent
+
+Wat gebeurt er als de assistent een deel van het werk door een andere agent laat doen? De eerste
+vraag is wat Keycloak daarmee doet. Gemeten op Keycloak 26.8.3 op 25-12-2026, en herhaald door
+`tests/integration/test_keycloak_chain.py`:
+
+| Vraag | Uitkomst in Keycloak 26.8.3 |
+|---|---|
+| Kan de assistent een token voor de tweede agent krijgen? | Ja: `aud` is alleen `policy_checker`, alleen de gevraagde scope, gebonden aan de sleutel van de assistent, 60 seconden. `act` is de assistent |
+| Kan de tweede agent dat token inwisselen voor een eigen token? | Nee. "Sender-constrained token exchange rejected as the token was not issued for the requesting client". Zonder DPoP-binding strandt het op de ontbrekende `may_act` |
+| Wordt `act` genest? | Nee. Met DPoP én de client policy uit en een vervalste `may_act` lukt de exchange, maar `act` wordt vervangen: de eerste agent verdwijnt |
+| Kan de assistent `may_act` voor de tweede agent aanvragen? | Nee, `invalid_scope`. Eén login kan ook geen twee agents machtigen |
+| En zonder `actor_token`? | Geweigerd in elke geteste variant |
+| Kan de medewerker de tweede agent zelf machtigen? | Ja, met een tweede toestemming in dezelfde sessie. Elke agent kan alleen zijn eigen subject token inwisselen |
+
+Keycloak heeft geneste delegatieketens in december 2026 in de hoofdtak opgenomen
+([blog](https://www.keycloak.org/2026/12/keycloak-as-authorization-server-for-multi-hop-delegation)).
+Die code zit niet in 26.8.3 en is hier niet getest.
+
+De keten in deze repo bestaat daarom uit twee machtigingen van Sanne, en niet uit één token dat
+meereist:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor S as Sanne (werkplek)
+    participant K as Keycloak
+    participant A as Dossierassistent
+    participant C as Beleidstoetser
+    participant D as Dossier-API (MCP)
+
+    S->>K: zelfde sessie, scope delegation:client:policy_checker task:2026-0142 delegation:handover
+    K-->>S: tweede toestemmingsscherm, daarna een token
+    S->>D: PUT /delegations/id/handover
+    D-->>S: doorgeven aan policy_checker toegestaan
+    S->>A: subject token voor de toetser (aud en may_act: policy_checker)
+    A->>K: exchange, scope case:handover
+    A->>D: hand_over_case
+    D->>D: toegestaan? dan deeltaak vastleggen: van, naar, dossier, tot wanneer
+    A->>K: exchange, scope policy:check, audience policy_checker
+    K-->>A: token: sub=Sanne, act=case_assistant, aud=policy_checker
+    A->>C: A2A-bericht met Authorization: DPoP, dossiernummer, subject token voor de toetser
+    C->>K: introspectie (actief?)
+    C->>K: exchange: dat subject token + eigen actortoken, scope case:read
+    K-->>C: token: sub=Sanne, act=policy_checker, aud=dossier-API
+    C->>D: read_case
+    D->>K: introspectie van het token van de toetser en van het overdrachtstoken van de assistent
+    D->>D: deeltaak, mandaat, dossier, caseload, alleen lezen, eenmalig gebruik, audit
+    D-->>C: dossier
+    C-->>A: ontbrekende stukken
+```
+
+- **Elke stap gebruikt een nieuw token voor één ontvanger.** Aan het token van de assistent heeft de
+  toetser niets: het is gebonden aan de sleutel van de assistent, en Keycloak wisselt het niet in.
+- **De tweede agent krijgt minder.** Hij kan dit ene dossier lezen. Zijn client in Keycloak heeft
+  alleen de scope `case:read`, en de API laat hem geen andere tool toe, ook niet als een token de scope
+  zou hebben.
+- **De medewerker beslist.** Zonder haar toestemming weigert de API de overdracht. De toetser kan zelf
+  niets doorgeven.
+- **Stoppen werkt voor de hele keten.** Keycloak koppelt de twee agents niet: is de assistent
+  uitgeschakeld, dan geeft Keycloak de toetser nog steeds tokens. De API controleert de assistent
+  daarom opnieuw bij elke actie van de toetser.
+- **Het auditlog toont de tussenstap.** Het record van de toetser noemt Sanne als gebruiker,
+  `policy_checker` als agent en `case_assistant` als `via`. De API legt die stap zelf vast, want hij
+  staat niet in het token.
+
+<a id="subject-token"></a>De agents praten [A2A 1.0](https://a2a-protocol.org/) via de officiële
+`a2a-sdk`. A2A laat authenticatie aan HTTP over; de Agent Card noemt `Authorization: DPoP`. Het bericht
+draagt in de metadata het subject token voor de toetser, wat de Agent Card als verplichte extensie
+meldt. Dat token heeft `aud` en `may_act` = `policy_checker`, dus de assistent kan het niet gebruiken.
+
+Dit werkt binnen één organisatie en één Keycloak-realm. Hoe een ontvanger in een andere organisatie een
+mandaat kan controleren, is het onderwerp van
+[agent-delegation-proof](https://github.com/oomny-nl/agent-delegation-proof).
+
 ## Bewijs
 
 Een selectie van de tests die deze grenzen bewaken, tegen de draaiende keten of tegen de opslag:
@@ -242,9 +332,16 @@ Een selectie van de tests die deze grenzen bewaken, tegen de draaiende keten of 
 | Nieuw mandaat naast een parallelle login | Sanne | assistent | 2026-0143 | geweigerd (409) | andere werkpleksessie actief | `test_parallel_workstation_session_blocks_registration` |
 | Hetzelfde DPoP-bewijs zes keer tegelijk | Sanne | assistent | 2026-0142 | één keer toegestaan | bewijs al gebruikt | `test_concurrent_same_evidence` |
 | Lopend token na noodstop | Sanne | assistent | 2026-0142 | geweigerd | introspectie: niet actief | `test_emergency_stop` |
+| Doorgeven zonder toestemming | Sanne | assistent | 2026-0142 | geweigerd | medewerker heeft doorgeven niet toegestaan | `test_handover_needs_explicit_permission` |
+| Dossier lezen voor een deeltaak | Sanne | toetser, via assistent | 2026-0142 | toegestaan | binnen de overdracht | `test_second_agent_reads_with_its_own_token` |
+| Het token van de assistent gebruiken | Sanne | toetser | 2026-0142 | geweigerd | gebonden aan de sleutel van de assistent; Keycloak wisselt het niet in | `test_token_of_the_assistant_is_worthless_to_the_second_agent` |
+| Schrijven, ander dossier openen, doorgeven | Sanne | gemanipuleerde toetser | 2026-0171 | geweigerd (3 van 3) | Keycloak: scope bestaat niet voor hem; API: dossier buiten de overdracht | `test_compromised_second_agent_gets_nowhere` |
+| Hetzelfde met een token dat de scope heeft | Sanne | toetser | 2026-0142 | geweigerd | de tweede agent leest alleen | `test_second_agent_only_reads_in_two_layers` |
+| Doorgaan na intrekking | Sanne | toetser | 2026-0142 | geweigerd | mandaat ingetrokken | `test_revocation_stops_the_whole_chain` |
+| Doorgaan na noodstop van de assistent | Sanne | toetser | 2026-0142 | geweigerd | de agent die doorgaf is niet actief | `test_emergency_stop_of_the_assistant_stops_the_second_agent` |
 
-Het volledige overzicht per OWASP-risico staat in [docs/DREIGINGSMODEL.md](docs/DREIGINGSMODEL.md).
-De keuzes en de metingen waarop ze rusten staan in [docs/ONTWERP.md](docs/ONTWERP.md).
+Het volledige overzicht per OWASP-risico staat in [docs/THREAT_MODEL.nl.md](docs/THREAT_MODEL.nl.md).
+De keuzes en de metingen waarop ze rusten staan in [docs/DESIGN.nl.md](docs/DESIGN.nl.md).
 
 ## Keycloak en Entra naast elkaar
 
@@ -289,7 +386,7 @@ een account zonder die rol is niet geprobeerd. West-Europa nam voor de nieuwe su
 managed identity aan ("not accepting new customers"), dus de meting liep met
 `locatie = "northeurope"`.
 
-| | Keycloak 26.8.2 | Entra Agent ID |
+| | Keycloak 26.8.3 | Entra Agent ID |
 |---|---|---|
 | Identiteit van de agent | Confidential client met service account | Agent identity uit een blueprint, met sponsor |
 | Credential van de agent | `private_key_jwt`, sleutel buiten git | Managed identity als federated identity credential van de blueprint |
@@ -298,6 +395,7 @@ managed identity aan ("not accepting new customers"), dus de meting liep met
 | Smalle rechten per actie | `scope`-parameter bij de exchange | De agent vraagt per OBO-verzoek één scope (`/.default` geeft alles); zonder consent `AADSTS65001` |
 | Sender-constrained | DPoP | Niet in deze variant |
 | Noodstop | Client uitschakelen | Agent identity uitschakelen (`AADSTS7000112`) of verwijderen |
+| Tweede agent | Aparte toestemming per agent; `act` wordt niet genest (25-12-2026) | Niet gemeten |
 | Status | Preview-functies (delegatie, parameterized scopes), hier gemeten | Graph v1.0-endpoints, op 19-10-2026 in een lab-tenant uitgerold en gemeten |
 
 ## Keuzes en afwijkingen
@@ -320,6 +418,14 @@ managed identity aan ("not accepting new customers"), dus de meting liep met
 - Een mislukte login die een werkpleksessie achterlaat, blokkeert een nieuwe registratie tot die
   sessie is uitgelogd of verlopen. Bij twijfel weigert de API.
 - De demo draait over HTTP binnen Docker. DPoP vervangt TLS niet.
+- In Keycloak 26.8.3 vervangt de laatste toestemming in een sessie de vorige. Na het toestaan van
+  doorgeven gaat de assistent daarom verder met het subject token dat hij al heeft, hooguit vijf
+  minuten. Daarna logt Sanne opnieuw in.
+- Een deeltaak eindigt als het token verloopt waarmee de assistent hem aanmeldde, dus na hooguit 60
+  seconden. De API bewaart dat token in het geheugen om de assistent te controleren. Na een herstart
+  weigert ze de tweede agent tot de assistent de deeltaak opnieuw aanmeldt.
+- Het A2A-endpoint vraagt ook `Authorization: DPoP`; een generieke A2A-client zonder DPoP komt er dus
+  niet in.
 
 ## Wat dit niet oplost
 
@@ -335,10 +441,11 @@ managed identity aan ("not accepting new customers"), dus de meting liep met
   registreerde.
 - In deze demo draaien agent, werkplek en beheerdersregie in één container en delen ze een
   geheimenvolume. Wie die container overneemt, heeft ook de wachtwoorden van de medewerkers en de
-  beheerder. De demo begrenst gemanipuleerde modeluitvoer en misbruik van tokens, niet een
-  overgenomen proces. In productie draaien agent en werkplek gescheiden en staan sleutels in een
-  HSM of key vault.
-- De sleutels van de agent roteren niet automatisch.
+  beheerder. De beleidstoetser heeft een eigen container maar koppelt hetzelfde volume, met de sleutels
+  van beide agents en de wachtwoorden van de medewerkers. De demo begrenst gemanipuleerde modeluitvoer
+  en misbruik van tokens, niet een overgenomen proces. In productie draaien de agents en de werkplek
+  gescheiden, elk met eigen sleutels in een HSM of key vault.
+- De sleutels van de agents roteren niet automatisch.
 - Een gewijzigde delegatiepermissie in Keycloak geldt pas na de volgende login.
 - Het auditlog is een hashketen met een apart anker: wijzigen, weglaten en leegmaken vallen op.
   Wie log én anker kan herschrijven, kan beide aanpassen. In productie hoort het in WORM-opslag.
@@ -346,19 +453,26 @@ managed identity aan ("not accepting new customers"), dus de meting liep met
   horen in een proces.
 - Gegevens die de agent legitiem leest, kunnen in zijn uitvoer terechtkomen. Daarvoor zijn
   dataminimalisatie en outputcontrole nodig.
-- Agents die andere agents aanroepen vallen buiten deze demo. Keycloak weigert dat nu ook.
+- De keten is één stap lang, tussen twee vaste agents van dezelfde organisatie. Keycloak 26.8.3 zet de
+  tussenstap niet in het token: `act` noemt alleen de tweede agent. Welke agent doorgaf, legt de
+  dossier-API vast; een andere API zou dat dus niet zien.
+- De medewerker kan de toestemming om door te geven niet los intrekken. Ze trekt het hele mandaat in.
+- De tweede agent kan iets onjuists melden. De assistent behandelt zijn antwoord als onvertrouwde
+  invoer, en de medewerker beoordeelt de conceptnotitie. Wat de assistent uit legitiem gelezen dossiers
+  met de tweede agent deelt, begrenst een token niet.
 
 ## Repo
 
 | Pad | Inhoud |
 |---|---|
 | `src/delegation/agent/` | LangGraph-agent, tokenmakelaar (discovery, `private_key_jwt`, exchange), MCP-verbinding |
+| `src/delegation/checker/` | Beleidstoetser, de tweede agent: A2A-server met Agent Card, zelfde tokencontroles, leest alleen |
 | `src/delegation/server/` | Dossier-API: MCP-tools, poort met DPoP en introspectie, mandaatregister, audit |
 | `src/delegation/workstation/` | Werkplek van de medewerker: login met PKCE en consent, mandaatbeheer |
 | `src/delegation/bootstrap/` | Inrichting van de realm via de Admin REST API |
 | `entra/` | Terraform en tokenprovider voor Entra Agent ID |
-| `tests/` | 269 unittests, 56 integratietests tegen de echte keten |
-| `docs/` | Ontwerp, dreigingsmodel, one-pager, meting van scenario 4 |
+| `tests/` | 326 unittests, 83 integratietests tegen de echte keten |
+| `docs/` | Ontwerp, dreigingsmodel, one-pager (Nederlands en Engels), meting van scenario 4 |
 
 Kwaliteit: `ruff`, `ty`, `pytest`, gitleaks en `terraform validate` in CI. Versies zijn exact
 gepind: `uv.lock`, alle images van buiten op digest, GitHub Actions op commit.
