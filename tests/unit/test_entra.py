@@ -1,4 +1,4 @@
-"""Entra-variant: verzoeken volgens de agent-OBO-flow en claimnormalisatie (gemockt)."""
+"""Entra variant: requests of the agent OBO flow and claim normalization (mocked)."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ def requests(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     return seen
 
 
-def test_blueprint_token_used_fmi_path_and_managed_identity(
+def test_blueprint_token_uses_fmi_path_and_managed_identity(
     requests: list[dict[str, Any]],
 ) -> None:
     assert blueprint_token(AGENT, "mi-token") == "token-1"
@@ -55,7 +55,7 @@ def test_blueprint_token_used_fmi_path_and_managed_identity(
 
 
 def test_obo_by_agent_identity(requests: list[dict[str, Any]]) -> None:
-    on_behalf_of_caseworker(AGENT, "t1", "user_token", "api://case_id/case_id.read")
+    on_behalf_of_caseworker(AGENT, "t1", "user_token", "api://case_api/case.read")
     request = requests[0]
     assert request["client_id"] == "agent-app"
     assert request["grant_type"] == "urn:ietf:params:oauth:grant-type:jwt-bearer"
@@ -64,7 +64,7 @@ def test_obo_by_agent_identity(requests: list[dict[str, Any]]) -> None:
     assert request["client_assertion"] == "t1"
 
 
-def test_denial_becomes_error(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_refusal_raises_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(httpx2, "post", lambda *a, **k: _Reply(400, {"error": "AADSTS65001"}))
     with pytest.raises(EntraError, match="AADSTS65001"):
         blueprint_token(AGENT, "mi-token")
@@ -85,7 +85,7 @@ def test_managed_identity_via_container_apps(monkeypatch: pytest.MonkeyPatch) ->
     assert seen["headers"]["X-IDENTITY-HEADER"] == "secret-of-the-platform"
 
 
-# Claims per scenario volgens learn.microsoft.com/entra/agent-id/agent-token-claims.
+# Claims per scenario according to learn.microsoft.com/entra/agent-id/agent-token-claims.
 OBO_ON_BEHALF_OF_HUMAN = {
     "idtyp": "user",
     "xms_idrel": "1",
@@ -96,7 +96,7 @@ OBO_ON_BEHALF_OF_HUMAN = {
 }
 
 
-def test_normalization_keycloak_and_entra_same_outcome() -> None:
+def test_keycloak_and_entra_normalize_to_the_same_delegation() -> None:
     keycloak = normalize_keycloak(
         {"sub": "caseworker", "scope": "case:read", "act": {"client_id": "agent"}}
     )
@@ -110,25 +110,25 @@ def test_entra_v1_token_with_appid() -> None:
 
 
 @pytest.mark.parametrize(
-    ("otherwise", "message"),
+    ("overrides", "message"),
     [
         ({"xms_act_fct": None}, "AgentIdentity"),
         ({"xms_act_fct": "3 9"}, "AgentIdentity"),
-        # Autonoom (app-only): idtyp app, onderwerp is de agent identity, scp "/".
+        # Autonomous (app-only): idtyp app, the subject is the agent identity, scp "/".
         (
             {"idtyp": "app", "xms_idrel": "7", "xms_sub_fct": "9 3 11", "scp": "/"},
             "app-only",
         ),
         ({"idtyp": None, "scp": "/"}, "app-only"),
         ({"scp": ""}, "app-only"),
-        # Het eigen gebruikersaccount van de agent: idtyp user, maar xms_sub_fct 13.
-        ({"xms_sub_fct": "13"}, "gebruikersaccount"),
-        ({"azp": "foreign"}, "niet toegelaten"),
+        # The agent's own user account: idtyp user, but xms_sub_fct 13.
+        ({"xms_sub_fct": "13"}, "user account"),
+        ({"azp": "unknown-agent"}, "not admitted"),
         ({"oid": None}, "oid"),
     ],
 )
-def test_entra_denies(otherwise: dict[str, Any], message: str) -> None:
-    claims = {k: v for k, v in (OBO_ON_BEHALF_OF_HUMAN | otherwise).items() if v is not None}
+def test_entra_denies(overrides: dict[str, Any], message: str) -> None:
+    claims = {k: v for k, v in (OBO_ON_BEHALF_OF_HUMAN | overrides).items() if v is not None}
     with pytest.raises(ValueError, match=message):
         normalize_entra(claims, frozenset({"agent"}))
 

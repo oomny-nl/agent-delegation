@@ -1,11 +1,11 @@
-"""Richt de realm `lindevoort` in via de Keycloak Admin REST API.
+"""Provision the realm `lindevoort` through the Keycloak Admin REST API.
 
-Idempotent: bestaat de realm al en is de inrichting afgerond (markering in de geheimenmap), dan
-verandert er niets (een nieuwe realm zou nieuwe sleutels krijgen terwijl de API de oude kent).
-Bestaat de realm maar ontbreekt de markering, dan brak een eerdere inrichting af: de realm wordt
-verwijderd en opnieuw ingericht. `make demo` begint met `docker compose down -v`, dus elke demo
-start vanuit dezelfde begintoestand. De FGAP v2-permissie en de client policy
-met de `may-act` executor gaan via de API omdat ze niet betrouwbaar via een realm-import lopen.
+Idempotent: if the realm exists and provisioning was completed (a marker in the secrets directory),
+nothing changes; a new realm would get new keys while the API still knows the old ones. If the realm
+exists without the marker, an earlier run was cut short: the realm is deleted and provisioned again.
+`make demo` begins with `docker compose down -v`, so every demo starts from the same state. The FGAP
+v2 permission and the client policy with the `may-act` executor go through the API because a realm
+import does not handle them reliably.
 """
 
 from __future__ import annotations
@@ -23,10 +23,10 @@ from delegation.config import Settings
 from delegation.lab_secrets import LabSecrets
 
 AGENT_SCOPES = ("case:read", "note:write", "case:handover", "policy:check")
-# De tweede agent leest alleen. Zonder `case:handover` en `policy:check` kan hij niet doorgeven.
+# The second agent only reads. Without `case:handover` and `policy:check` it cannot hand over.
 CHECKER_SCOPES = ("case:read",)
 TOKEN_LIFETIME_AGENT_S = 60
-MARKER = "realm-ingericht"
+MARKER = "realm-provisioned"
 
 USERS = (
     {"username": "sanne", "firstName": "Sanne", "lastName": "de Vries", "role": "case_manager"},
@@ -35,20 +35,20 @@ USERS = (
 
 
 class BootstrapError(RuntimeError):
-    """Een stap van de inrichting faalde."""
+    """A provisioning step failed."""
 
 
 def _verify(reply: httpx2.Response, step: str) -> httpx2.Response:
     if reply.status_code >= 400:
         raise BootstrapError(
             f"{step}: HTTP {reply.status_code} {reply.text[:300]}. "
-            "Controleer of Keycloak 26.8.3 draait met de features uit compose.yaml."
+            "Check that Keycloak 26.8.3 runs with the features from compose.yaml."
         )
     return reply
 
 
-def wait_op_keycloak(cfg: Settings, timeout_s: int = 180) -> None:
-    """Wacht tot de master-realm van Keycloak antwoordt."""
+def wait_for_keycloak(cfg: Settings, timeout_s: int = 180) -> None:
+    """Wait until Keycloak's master realm answers."""
     end = time.monotonic() + timeout_s
     while time.monotonic() < end:
         try:
@@ -57,15 +57,15 @@ def wait_op_keycloak(cfg: Settings, timeout_s: int = 180) -> None:
         except httpx2.HTTPError:
             pass
         time.sleep(2)
-    raise BootstrapError(f"Keycloak op {cfg.keycloak_url} niet bereikbaar na {timeout_s} s")
+    raise BootstrapError(f"Keycloak at {cfg.keycloak_url} not reachable after {timeout_s} s")
 
 
 class _AdminAuth(httpx2.Auth):
-    """Vraagt een nieuw beheertoken aan zodra het vorige bijna verlopen is (60 s in master)."""
+    """Requests a new admin token when the previous one is about to expire (60 s in master)."""
 
     def __init__(self, cfg: Settings, user: str, password: str) -> None:
         self._url = f"{cfg.keycloak_url}/realms/master/protocol/openid-connect/token"
-        self._case_data = {
+        self._form = {
             "grant_type": "password",
             "client_id": "admin-cli",
             "username": user,
@@ -76,31 +76,31 @@ class _AdminAuth(httpx2.Auth):
     def _valid_token(self) -> str:
         if self._token is None or self._token[1] < time.time() + 10:
             reply = _verify(
-                httpx2.post(self._url, data=self._case_data, timeout=30), "aanmelden als beheerder"
+                httpx2.post(self._url, data=self._form, timeout=30), "sign in as administrator"
             ).json()
             self._token = (reply["access_token"], time.time() + int(reply["expires_in"]))
         return self._token[0]
 
     def auth_flow(self, request: httpx2.Request) -> Generator[httpx2.Request, httpx2.Response]:
-        """Zet een geldig beheertoken op het verzoek."""
+        """Put a valid admin token on the request."""
         request.headers["Authorization"] = f"Bearer {self._valid_token()}"
         yield request
 
 
 def admin_client(cfg: Settings, user: str, password: str) -> httpx2.Client:
-    """Client voor de Admin REST API, aangemeld via de master-realm (vernieuwt zelf)."""
+    """Client for the Admin REST API, signed in through the master realm (renews itself)."""
     auth = _AdminAuth(cfg, user, password)
-    auth._valid_token()  # meteen aanmelden, zodat een fout wachtwoord direct opvalt
+    auth._valid_token()  # sign in now, so that a wrong password shows up immediately
     return httpx2.Client(base_url=f"{cfg.keycloak_url}/admin/realms", auth=auth, timeout=30)
 
 
-def _audience_mapper(purpose: str) -> dict[str, Any]:
+def _audience_mapper(audience: str) -> dict[str, Any]:
     return {
         "name": "audience",
         "protocol": "openid-connect",
         "protocolMapper": "oidc-audience-mapper",
         "config": {
-            "included.client.audience": purpose,
+            "included.client.audience": audience,
             "access.token.claim": "true",
             "introspection.token.claim": "true",
         },
@@ -108,7 +108,7 @@ def _audience_mapper(purpose: str) -> dict[str, Any]:
 
 
 def create_realm(admin: httpx2.Client, cfg: Settings) -> None:
-    """Maak de realm aan, met events en FGAP v2."""
+    """Create the realm, with events and FGAP v2."""
     _verify(
         admin.post(
             "",
@@ -127,13 +127,14 @@ def create_realm(admin: httpx2.Client, cfg: Settings) -> None:
                 "defaultLocale": "nl",
             },
         ),
-        "realm aanmaken",
+        "create realm",
     )
 
 
 def create_scopes(admin: httpx2.Client, cfg: Settings) -> dict[str, str]:
-    """Maak tool-, beheer- en taakscopes; geeft naam naar id."""
+    """Create tool, management and task scopes; returns name to id."""
     base = f"/{cfg.realm}/client-scopes"
+    # Texts on the consent screen, in Dutch: this is what the caseworker of Lindevoort reads.
     text = {
         "case:read": "Dossiers lezen",
         "note:write": "Notities in dossiers schrijven",
@@ -177,13 +178,13 @@ def create_scopes(admin: httpx2.Client, cfg: Settings) -> dict[str, str]:
             }
         ],
     }
-    _verify(admin.post(base, json=task), "scope taak")
-    all = {s["name"]: s for s in _verify(admin.get(base), "scopes lezen").json()}
-    delegation = all["delegation:client"]
-    # Keycloak vult de naam van de agent in: het scherm noemt dus altijd de juiste agent.
+    _verify(admin.post(base, json=task), "scope task")
+    by_name = {s["name"]: s for s in _verify(admin.get(base), "read scopes").json()}
+    delegation = by_name["delegation:client"]
+    # Keycloak fills in the name of the agent, so the screen always names the right agent.
     delegation.setdefault("attributes", {})["consent.screen.text"] = "{0} namens u laten handelen"
-    _verify(admin.put(f"{base}/{delegation['id']}", json=delegation), "consenttekst delegatie")
-    return {name: s["id"] for name, s in all.items()}
+    _verify(admin.put(f"{base}/{delegation['id']}", json=delegation), "delegation consent text")
+    return {name: s["id"] for name, s in by_name.items()}
 
 
 def _create_client(admin: httpx2.Client, realm: str, body: dict[str, Any]) -> str:
@@ -198,7 +199,7 @@ def _link_scopes(admin: httpx2.Client, path: str, scopes: dict[str, str], names:
 
 
 def _agent_client(client_id: str, name: str, owner: str, jwks: dict[str, Any]) -> dict[str, Any]:
-    """Clientinstellingen van een agent: eigen sleutel, korte DPoP-tokens, geen rollen."""
+    """Client settings of an agent: its own key, short-lived DPoP tokens, no roles."""
     return {
         "clientId": client_id,
         "name": name,
@@ -225,7 +226,7 @@ def _agent_client(client_id: str, name: str, owner: str, jwks: dict[str, Any]) -
 def create_clients(
     admin: httpx2.Client, cfg: Settings, lab_secrets: LabSecrets, scopes: dict[str, str]
 ) -> dict[str, str]:
-    """Maak resource, werkplek en beide agents; geeft clientId naar intern id."""
+    """Create the resource, the workstation and both agents; returns clientId to internal id."""
     r = cfg.realm
     ids = {}
     ids[cfg.resource_url] = _create_client(
@@ -238,11 +239,11 @@ def create_clients(
             "secret": lab_secrets.password("resource-client"),
             "standardFlowEnabled": False,
             "directAccessGrantsEnabled": False,
-            # Service account met alleen view-users: de API controleert vóór een nieuw mandaat dat
-            # de Keycloak-sessie van het vorige mandaat echt is beëindigd.
+            # Service account with view-users only: before a new delegation the API verifies that
+            # the Keycloak session of the previous delegation has really ended.
             "serviceAccountsEnabled": True,
-            # Keycloak 26.8.2 eist voor de Admin API de scope `kc-admin-api` (CVE-2026-19688).
-            # Optioneel: alleen het token voor de sessiecontrole krijgt die audience.
+            # Keycloak 26.8.2 requires the scope `kc-admin-api` for the Admin API (CVE-2026-19688).
+            # Optional: only the token for the session check gets that audience.
             "optionalClientScopes": ["kc-admin-api"],
         },
     )
@@ -287,20 +288,20 @@ def create_clients(
     return ids
 
 
-def give_session_view(admin: httpx2.Client, cfg: Settings, ids: dict[str, str]) -> None:
-    """Geef het service account van de resource alleen de rol `view-users`."""
+def grant_session_view(admin: httpx2.Client, cfg: Settings, ids: dict[str, str]) -> None:
+    """Give the service account of the resource only the role `view-users`."""
     r = cfg.realm
     sa = admin.get(f"/{r}/clients/{ids[cfg.resource_url]}/service-account-user").json()
     rm = admin.get(f"/{r}/clients", params={"clientId": "realm-management"}).json()[0]
-    role = _verify(admin.get(f"/{r}/clients/{rm['id']}/roles/view-users"), "rol view-users")
+    role = _verify(admin.get(f"/{r}/clients/{rm['id']}/roles/view-users"), "role view-users")
     _verify(
         admin.post(f"/{r}/users/{sa['id']}/role-mappings/clients/{rm['id']}", json=[role.json()]),
-        "view-users toekennen",
+        "assign view-users",
     )
 
 
 def create_users(admin: httpx2.Client, cfg: Settings, lab_secrets: LabSecrets) -> None:
-    """Maak de fictieve medewerkers met gegenereerde wachtwoorden."""
+    """Create the fictional caseworkers with generated passwords."""
     for g in USERS:
         body = {
             "username": g["username"],
@@ -318,11 +319,11 @@ def create_users(admin: httpx2.Client, cfg: Settings, lab_secrets: LabSecrets) -
                 }
             ],
         }
-        _verify(admin.post(f"/{cfg.realm}/users", json=body), f"gebruiker {g['username']}")
+        _verify(admin.post(f"/{cfg.realm}/users", json=body), f"user {g['username']}")
 
 
 def create_delegation_permission(admin: httpx2.Client, cfg: Settings, ids: dict[str, str]) -> None:
-    """FGAP v2: alleen de twee agents mogen namens medewerkers handelen (scope `delegate`)."""
+    """FGAP v2: only the two agents may act on behalf of caseworkers (scope `delegate`)."""
     r = cfg.realm
     ap = admin.get(f"/{r}/clients", params={"clientId": "admin-permissions"}).json()[0]["id"]
     base = f"/{r}/clients/{ap}/authz/resource-server"
@@ -332,25 +333,25 @@ def create_delegation_permission(admin: httpx2.Client, cfg: Settings, ids: dict[
             f"{base}/policy/client",
             json={"name": "only-admitted-agents", "clients": agents},
         ),
-        "delegatiebeleid",
+        "delegation policy",
     ).json()
     _verify(
         admin.post(
             f"{base}/permission/scope",
             json={
-                "name": "agents-may-act-on_behalf_of-caseworkers",
+                "name": "agents-may-act-for-caseworkers",
                 "resourceType": "Users",
                 "scopes": ["delegate"],
                 "policies": [policy["id"]],
                 "decisionStrategy": "UNANIMOUS",
             },
         ),
-        "delegation_permission",
+        "delegation permission",
     )
 
 
 def create_client_policy(admin: httpx2.Client, cfg: Settings) -> None:
-    """Zet de `may-act` executor aan voor alle clients (hervalideert elke `may_act`-claim)."""
+    """Enable the `may-act` executor for all clients (revalidates every `may_act` claim)."""
     r = cfg.realm
     profile = {
         "name": "delegation-check",
@@ -358,37 +359,37 @@ def create_client_policy(admin: httpx2.Client, cfg: Settings) -> None:
     }
     _verify(
         admin.put(f"/{r}/client-policies/profiles", json={"profiles": [profile]}),
-        "client-policyprofiel",
+        "client policy profile",
     )
     policy = {
-        "name": "may-act-before-all-clients",
+        "name": "may-act-for-all-clients",
         "enabled": True,
         "conditions": [{"condition": "any-client", "configuration": {}}],
         "profiles": ["delegation-check"],
     }
     _verify(
         admin.put(f"/{r}/client-policies/policies", json={"policies": [policy]}),
-        "client-policy",
+        "client policy",
     )
 
 
-def direct_in(cfg: Settings, lab_secrets: LabSecrets, admin: httpx2.Client) -> None:
-    """Voer alle inrichtingsstappen uit."""
+def provision(cfg: Settings, lab_secrets: LabSecrets, admin: httpx2.Client) -> None:
+    """Run all provisioning steps."""
     create_realm(admin, cfg)
     scopes = create_scopes(admin, cfg)
     ids = create_clients(admin, cfg, lab_secrets, scopes)
-    give_session_view(admin, cfg, ids)
+    grant_session_view(admin, cfg, ids)
     create_users(admin, cfg, lab_secrets)
     create_delegation_permission(admin, cfg, ids)
     create_client_policy(admin, cfg)
 
 
 def main() -> None:
-    """Startpunt van de `init`-container."""
+    """Entry point of the `init` container."""
     cfg = Settings.from_environment()
     lab_secrets = LabSecrets(cfg.lab_secrets_dir)
-    lab_secrets.care_that_ze_exist()
-    wait_op_keycloak(cfg)
+    lab_secrets.ensure_exist()
+    wait_for_keycloak(cfg)
     admin = admin_client(
         cfg,
         os.environ.get("KC_BOOTSTRAP_ADMIN_USERNAME", "admin"),
@@ -398,17 +399,17 @@ def main() -> None:
     try:
         if admin.get(f"/{cfg.realm}").status_code == 200:
             if marker.exists():
-                print(f"Realm {cfg.realm} bestaat al en is ingericht; inrichting overgeslagen")
+                print(f"Realm {cfg.realm} exists and is provisioned; nothing to do")
                 return
-            print(f"Realm {cfg.realm} is niet volledig ingericht; opnieuw inrichten")
-            _verify(admin.delete(f"/{cfg.realm}"), "onvolledige realm verwijderen")
+            print(f"Realm {cfg.realm} is not fully provisioned; provisioning again")
+            _verify(admin.delete(f"/{cfg.realm}"), "delete incomplete realm")
         marker.unlink(missing_ok=True)
-        direct_in(cfg, lab_secrets, admin)
+        provision(cfg, lab_secrets, admin)
     except BootstrapError as error:
-        print(f"Inrichting mislukt: {error}", file=sys.stderr)
+        print(f"Provisioning failed: {error}", file=sys.stderr)
         raise SystemExit(1) from error
     marker.write_text(f"{cfg.realm}\n")
-    print(f"Realm {cfg.realm} ingericht op {cfg.keycloak_url}")
+    print(f"Realm {cfg.realm} provisioned at {cfg.keycloak_url}")
 
 
 if __name__ == "__main__":

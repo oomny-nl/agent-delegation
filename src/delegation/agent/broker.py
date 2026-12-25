@@ -1,11 +1,11 @@
-"""Tokenmakelaar van de agent: eigen identiteit plus per actie een gedelegeerd token.
+"""Token broker of the agent: its own identity plus a delegated token per action.
 
-1. Discovery: de agent leest de Protected Resource Metadata van de MCP-server (RFC 9728) en daaruit
-   de metadata van de autorisatieserver (RFC 8414). Geen hardcoded issuer.
-2. Eigen identiteit: `client_credentials` met `private_key_jwt` (geen gedeeld geheim) en DPoP. Dat
-   geeft het actortoken, gebonden aan de DPoP-sleutel van de agent.
-3. Per toolactie: token exchange (RFC 8693) met het subject token van de medewerker en het eigen
-   actortoken. Alleen de scope voor die tool, 60 seconden, eenmalig bruikbaar bij de API.
+1. Discovery: the agent reads the Protected Resource Metadata of the MCP server (RFC 9728) and from
+   that the metadata of the authorization server (RFC 8414). No hardcoded issuer.
+2. Own identity: `client_credentials` with `private_key_jwt` (no shared secret) and DPoP. That gives
+   the actor token, bound to the agent's DPoP key.
+3. Per tool action: token exchange (RFC 8693) with the caseworker's subject token and the agent's
+   own actor token. Only the scope for that tool, 60 seconds, usable once at the API.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 
 
 class DelegationDenied(Exception):
-    """Keycloak weigert een token voor de agent; `fout` is de OAuth-foutcode."""
+    """Keycloak refuses a token for the agent; `error` is the OAuth error code."""
 
     def __init__(self, error: str, description: str, status: int) -> None:
         super().__init__(f"{error}: {description}")
@@ -40,7 +40,7 @@ class DelegationDenied(Exception):
 
 @dataclass(frozen=True)
 class Metadata:
-    """Uit discovery afgeleide endpoints."""
+    """Endpoints derived from discovery."""
 
     resource: str
     issuer: str
@@ -49,9 +49,9 @@ class Metadata:
 
 
 def well_known(url: str, name: str) -> str:
-    """Well-known-URI bij een URL met pad: ingevoegd tussen host en pad (RFC 8414 §3.1, RFC 9728).
+    """Well-known URI for a URL with a path: between host and path (RFC 8414 §3.1, RFC 9728).
 
-    `http://keycloak:8080/realms/lindevoort` wordt
+    `http://keycloak:8080/realms/lindevoort` becomes
     `http://keycloak:8080/.well-known/oauth-authorization-server/realms/lindevoort`.
     """
     part = urlsplit(url)
@@ -61,27 +61,27 @@ def well_known(url: str, name: str) -> str:
 
 
 def discover(resource_url: str) -> Metadata:
-    """Ontdek de autorisatieserver via de MCP-server (RFC 9728, daarna RFC 8414).
+    """Discover the authorization server through the MCP server (RFC 9728, then RFC 8414).
 
     Args:
-        resource_url: Canonieke URI van de MCP-server.
+        resource_url: Canonical URI of the MCP server.
 
     Returns:
-        Resource, issuer, token-endpoint en ondersteunde scopes.
+        Resource, issuer, token endpoint and supported scopes.
 
     Raises:
-        ValueError: Als `resource` of `issuer` in de metadata niet klopt (RFC 9728 §3.3,
+        ValueError: If `resource` or `issuer` in the metadata does not match (RFC 9728 §3.3,
             RFC 8414 §3.3).
     """
     prm_url = well_known(resource_url, "oauth-protected-resource")
     prm = httpx2.get(prm_url, timeout=10).raise_for_status().json()
     if prm["resource"] != resource_url:
-        raise ValueError(f"metadata hoort bij {prm['resource']}, niet bij {resource_url}")
+        raise ValueError(f"metadata belongs to {prm['resource']}, not to {resource_url}")
     issuer = prm["authorization_servers"][0]
     as_url = well_known(issuer, "oauth-authorization-server")
     meta = httpx2.get(as_url, timeout=10).raise_for_status().json()
     if meta["issuer"] != issuer:
-        raise ValueError(f"issuer {meta['issuer']} wijkt af van {issuer}")
+        raise ValueError(f"issuer {meta['issuer']} differs from {issuer}")
     return Metadata(
         resource=resource_url,
         issuer=issuer,
@@ -92,7 +92,7 @@ def discover(resource_url: str) -> Metadata:
 
 @dataclass(frozen=True)
 class DelegatedToken:
-    """Een gedelegeerd, DPoP-bound token voor één toolactie."""
+    """A delegated, DPoP-bound token for one tool action."""
 
     value: str
     scope: str
@@ -102,14 +102,14 @@ class DelegatedToken:
 
 @dataclass
 class Broker:
-    """Haalt tokens op namens de agent.
+    """Obtains tokens on behalf of the agent.
 
     Attributes:
-        agent_id: clientId van de agent.
-        clientsleutel: Sleutel voor `private_key_jwt`.
-        dpop: DPoP-sleutel van de agent.
-        meta: Resultaat van discovery.
-        kid: Sleutel-id van de clientsleutel in de JWKS bij Keycloak.
+        agent_id: clientId of the agent.
+        client_key: Key for `private_key_jwt`.
+        dpop: DPoP key of the agent.
+        meta: Result of discovery.
+        kid: Key id of the client key in the JWKS at Keycloak.
     """
 
     agent_id: str
@@ -132,7 +132,7 @@ class Broker:
         return jwt.encode(claims, self.client_key, algorithm="ES256", headers={"kid": self.kid})
 
     def credentials(self) -> dict[str, str]:
-        """Formuliervelden waarmee de agent zich bij Keycloak bekendmaakt (private_key_jwt)."""
+        """Form fields the agent identifies itself with at Keycloak (private_key_jwt)."""
         return {
             "client_id": self.agent_id,
             "client_assertion_type": ASSERTION_TYPE,
@@ -144,7 +144,7 @@ class Broker:
         reply = httpx2.post(
             url,
             data={**self.credentials(), **data},
-            headers={"DPoP": self.dpop.evidence("POST", url)},
+            headers={"DPoP": self.dpop.proof("POST", url)},
             timeout=30,
         )
         if reply.status_code != 200:
@@ -157,7 +157,7 @@ class Broker:
         return reply.json()
 
     def actor_token(self) -> str:
-        """Eigen token van de agent (client_credentials), gecachet tot kort voor verloop."""
+        """The agent's own token (client_credentials), cached until shortly before expiry."""
         if self._actor and self._actor[1] > time.time() + 10:
             return self._actor[0]
         reply = self._post({"grant_type": "client_credentials"})
@@ -167,19 +167,19 @@ class Broker:
     def delegated(
         self, subject_token: str, scope: str, audience: str | None = None
     ) -> DelegatedToken:
-        """Wissel het subject token van de medewerker in voor een token voor één actie.
+        """Exchange the caseworker's subject token for a token for one action.
 
         Args:
-            subject_token: Token van de medewerker met `may_act` voor deze agent.
-            scope: De ene scope die de actie nodig heeft.
-            audience: clientId van een andere ontvanger dan de dossier-API, bijvoorbeeld een
-                tweede agent. Elk token heeft precies één ontvanger.
+            subject_token: Token of the caseworker with `may_act` for this agent.
+            scope: The one scope the action needs.
+            audience: clientId of a receiver other than the case API, for example a second agent.
+                Every token has exactly one receiver.
 
         Returns:
-            Het gedelegeerde token.
+            The delegated token.
 
         Raises:
-            MandaatGeweigerd: Als Keycloak de exchange weigert (bijvoorbeeld `invalid_scope`).
+            DelegationDenied: If Keycloak refuses the exchange (for example `invalid_scope`).
         """
         request = {
             "grant_type": TOKEN_EXCHANGE,

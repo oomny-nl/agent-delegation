@@ -1,18 +1,18 @@
-"""Entra Agent ID-variant: tokens voor de agent via de agent-OBO-flow, en claimnormalisatie.
+"""Entra Agent ID variant: tokens for the agent through the agent OBO flow, and claim normalization.
 
-Unit-tests met gemockte responses; op 19-10-2026 end-to-end gemeten in een lab-tenant (zie de
-README, "Keycloak en Entra naast elkaar"). Protocol volgens
-learn.microsoft.com/entra/agent-id/agent-on-behalf-of-oauth-flow (geraadpleegd 17-10-2026):
+Unit tests with mocked responses; measured end to end in a lab tenant on 19 October 2026 (see the
+README, "Keycloak and Entra side by side"). Protocol according to
+learn.microsoft.com/entra/agent-id/agent-on-behalf-of-oauth-flow (consulted 17 October 2026):
 
-1. Managed identity-token met audience `api://AzureADTokenExchange` (geen geheim).
-2. Blueprint-token T1: `client_credentials` met `fmi_path` = de agent identity en het
-   managed identity-token als `client_assertion`.
-3. Resource-token: de agent identity doet `jwt-bearer` met `requested_token_use=on_behalf_of`,
-   het gebruikerstoken als `assertion` (audience = de blueprint) en T1 als `client_assertion`.
+1. Managed identity token with audience `api://AzureADTokenExchange` (no secret).
+2. Blueprint token T1: `client_credentials` with `fmi_path` = the agent identity and the managed
+   identity token as `client_assertion`.
+3. Resource token: the agent identity does `jwt-bearer` with `requested_token_use=on_behalf_of`, the
+   user token as `assertion` (audience = the blueprint) and T1 as `client_assertion`.
 
-Verschil met Keycloak: Entra zet de delegatie niet in `act`. De agent staat in `azp` (v1: `appid`),
-de medewerker in `oid`, en de facetclaims `xms_act_fct` en `xms_sub_fct` geven de rollen aan
-(learn.microsoft.com/entra/agent-id/agent-token-claims, geraadpleegd 18-10-2026).
+Difference from Keycloak: Entra does not put the delegation in `act`. The agent is in `azp` (v1:
+`appid`), the caseworker in `oid`, and the facet claims `xms_act_fct` and `xms_sub_fct` give the
+roles (learn.microsoft.com/entra/agent-id/agent-token-claims, consulted 18 October 2026).
 """
 
 from __future__ import annotations
@@ -24,25 +24,25 @@ from typing import Any
 import httpx2
 
 EXCHANGE_AUDIENCE = "api://AzureADTokenExchange"
-AGENT_IDENTITY = "11"  # facetwaarde AgentIdentity
-AGENT_USER = "13"  # facetwaarde AgentIDUser: het eigen gebruikersaccount van een agent
+AGENT_IDENTITY = "11"  # facet value AgentIdentity
+AGENT_USER = "13"  # facet value AgentIDUser: an agent's own user account
 ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 JWT_BEARER = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 
 
 class EntraError(RuntimeError):
-    """Entra weigerde een tokenverzoek; de tekst bevat de AADSTS-foutcode."""
+    """Entra refused a token request; the text contains the AADSTS error code."""
 
 
 @dataclass(frozen=True)
 class EntraAgent:
-    """Configuratie van één agent identity.
+    """Configuration of one agent identity.
 
     Attributes:
-        tenant_id: Tenant van de agent.
-        blueprint_id: client_id van de agent identity blueprint.
-        agent_id: client_id van de agent identity.
-        managed_identity_client_id: client_id van de user-assigned managed identity.
+        tenant_id: Tenant of the agent.
+        blueprint_id: client_id of the agent identity blueprint.
+        agent_id: client_id of the agent identity.
+        managed_identity_client_id: client_id of the user-assigned managed identity.
     """
 
     tenant_id: str
@@ -52,19 +52,19 @@ class EntraAgent:
 
     @property
     def token_endpoint(self) -> str:
-        """Token-endpoint van de tenant."""
+        """Token endpoint of the tenant."""
         return f"https://login.microsoftonline.com/{self.tenant_id}/oauth2/v2.0/token"
 
 
 def _post(url: str, data: dict[str, str]) -> dict[str, Any]:
     reply = httpx2.post(url, data=data, timeout=30)
     if reply.status_code != 200:
-        raise EntraError(f"tokenverzoek geweigerd ({reply.status_code}): {reply.text[:300]}")
+        raise EntraError(f"token request refused ({reply.status_code}): {reply.text[:300]}")
     return reply.json()
 
 
 def managed_identity_token(client_id: str) -> str:
-    """Managed identity-token voor de token exchange (Container Apps, App Service of IMDS)."""
+    """Managed identity token for the exchange (Container Apps, App Service or IMDS)."""
     endpoint, header = os.environ.get("IDENTITY_ENDPOINT"), os.environ.get("IDENTITY_HEADER")
     params = {"resource": EXCHANGE_AUDIENCE, "client_id": client_id}
     if endpoint and header:
@@ -82,12 +82,12 @@ def managed_identity_token(client_id: str) -> str:
             timeout=10,
         )
     if reply.status_code != 200:
-        raise EntraError(f"managed identity-token niet beschikbaar: {reply.text[:200]}")
+        raise EntraError(f"managed identity token not available: {reply.text[:200]}")
     return reply.json()["access_token"]
 
 
 def blueprint_token(agent: EntraAgent, mi_token: str) -> str:
-    """Stap 2: T1, het token van de blueprint dat namens deze agent identity mag uitwisselen."""
+    """Step 2: T1, the blueprint token that may exchange on behalf of this agent identity."""
     return _post(
         agent.token_endpoint,
         {
@@ -102,17 +102,17 @@ def blueprint_token(agent: EntraAgent, mi_token: str) -> str:
 
 
 def on_behalf_of_caseworker(agent: EntraAgent, t1: str, user_token: str, scope: str) -> str:
-    """Stap 3: resource-token van de agent identity namens de medewerker (agent-OBO).
+    """Step 3: resource token of the agent identity on behalf of the caseworker (agent OBO).
 
     Args:
-        agent: Configuratie van de agent.
-        t1: Blueprint-token uit stap 2.
-        gebruikerstoken: Token van de medewerker voor `api://<blueprint>/access_agent` (aud = de
+        agent: Configuration of the agent.
+        t1: Blueprint token from step 2.
+        user_token: Token of the caseworker for `api://<blueprint>/access_agent` (aud = the
             blueprint).
-        scope: Eén gedelegeerde scope, bijvoorbeeld `api://<case_id_api_app_id>/case_id.read`.
+        scope: One delegated scope, for example `api://<case_api_app_id>/case.read`.
 
     Returns:
-        Het access token voor de dossier-API.
+        The access token for the case API.
     """
     return _post(
         agent.token_endpoint,
@@ -130,7 +130,7 @@ def on_behalf_of_caseworker(agent: EntraAgent, t1: str, user_token: str, scope: 
 
 @dataclass(frozen=True)
 class Delegation:
-    """Providerneutrale weergave van een gedelegeerd token."""
+    """Provider-neutral view of a delegated token."""
 
     caseworker: str
     agent: str
@@ -138,40 +138,40 @@ class Delegation:
 
 
 def normalize_keycloak(claims: dict[str, Any]) -> Delegation:
-    """Keycloak: delegatie staat in `act` (RFC 8693)."""
+    """Keycloak: the delegation is in `act` (RFC 8693)."""
     actor = claims.get("act")
     if not isinstance(actor, dict) or "client_id" not in actor:
-        raise ValueError("geen gedelegeerd token: act ontbreekt")
+        raise ValueError("not a delegated token: act missing")
     return Delegation(claims["sub"], actor["client_id"], frozenset(str(claims["scope"]).split()))
 
 
 def _facets(claims: dict[str, Any], name: str) -> frozenset[str]:
-    """Waarden van een facetclaim: spatiegescheiden, volgorde zonder betekenis."""
+    """Values of a facet claim: space-separated, order without meaning."""
     value = claims.get(name)
     return frozenset(value.split()) if isinstance(value, str) else frozenset()
 
 
 def normalize_entra(claims: dict[str, Any], admitted_agents: frozenset[str]) -> Delegation:
-    """Entra Agent ID, agent-OBO namens een mens: agent in `azp`, medewerker in `oid`.
+    """Entra Agent ID, agent OBO on behalf of a human: agent in `azp`, caseworker in `oid`.
 
-    Alleen dat scenario is een delegatie. Geweigerd worden: een actor zonder facet AgentIdentity,
-    een app-only token (`idtyp=app`, `scp` leeg of `/`) en een token waarvan het onderwerp de
-    agent zelf of zijn eigen gebruikersaccount is (`xms_sub_fct` met 11 of 13). De agent mag in
-    deze opzet nooit zonder medewerker handelen.
+    Only that scenario is a delegation. Refused are: an actor without the AgentIdentity facet, an
+    app-only token (`idtyp=app`, `scp` empty or `/`) and a token whose subject is the agent itself
+    or its own user account (`xms_sub_fct` with 11 or 13). In this design the agent may never act
+    without a caseworker.
     """
     if AGENT_IDENTITY not in _facets(claims, "xms_act_fct"):
-        raise ValueError("geen agenttoken: xms_act_fct bevat geen AgentIdentity (11)")
+        raise ValueError("not an agent token: xms_act_fct lacks AgentIdentity (11)")
     if claims.get("idtyp") == "app":
-        raise ValueError("app-only token: de agent handelt zelfstandig, niet namens een medewerker")
+        raise ValueError("app-only token: the agent acts on its own, not for a caseworker")
     if _facets(claims, "xms_sub_fct") & {AGENT_IDENTITY, AGENT_USER}:
-        raise ValueError("onderwerp is de agent zelf of zijn gebruikersaccount, geen medewerker")
+        raise ValueError("subject is the agent itself or its user account, not a caseworker")
     scopes = frozenset(str(claims.get("scp") or "").split()) - {"/"}
     if not scopes:
-        raise ValueError("app-only token: geen gedelegeerde scopes, dus geen medewerker")
+        raise ValueError("app-only token: no delegated scopes, so no caseworker")
     agent = claims.get("azp") or claims.get("appid")
     if agent not in admitted_agents:
-        raise ValueError(f"agent {agent} is niet toegelaten")
+        raise ValueError(f"agent {agent} is not admitted")
     caseworker = claims.get("oid")
     if not isinstance(caseworker, str) or not caseworker:
-        raise ValueError("oid van de medewerker ontbreekt")
+        raise ValueError("oid of the caseworker missing")
     return Delegation(caseworker, str(agent), scopes)

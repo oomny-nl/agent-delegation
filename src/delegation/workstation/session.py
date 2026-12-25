@@ -1,18 +1,18 @@
-"""Werkplek van de medewerker: inloggen, toestemming geven, mandaat registreren en intrekken.
+"""The caseworker's workstation: sign in, consent, register and revoke a delegation.
 
-De werkplek is in dit ontwerp een vertrouwde component (Sannes eigen client). Het brede
-logintoken, het beheertoken en alle refresh tokens blijven hier; de agent krijgt alleen het
-subject token, en dat heeft als audience uitsluitend de agent zelf.
+In this design the workstation is a trusted component (Sanne's own client). The broad sign-in token,
+the management token and all refresh tokens stay here; the agent only gets the subject token, and
+the only audience of that token is the agent itself.
 
-Inloggen gebeurt headless: deze code vult het Keycloak-loginformulier in en klikt op het
-toestemmingsscherm op "Ja", precies zoals een browser dat doet. Er wordt geen password grant
-gebruikt; het is de gewone authorization code flow met PKCE en consent. Het antwoord op de
-redirect-URI moet dezelfde `state` dragen als het verzoek en de juiste `iss` (RFC 9207).
+Sign-in is headless: this code fills in the Keycloak login form and clicks "Ja" on the consent
+screen, exactly as a browser would. No password grant is used; it is the regular authorization code
+flow with PKCE and consent. The response at the redirect URI must carry the same `state` as the
+request and the right `iss` (RFC 9207).
 
-Doorgeven aan een tweede agent vraagt een tweede toestemming in dezelfde sessie. Keycloak laat per
-inlogverzoek maar één `delegation:client`-agent toe, en de laatste toestemming vervangt de vorige:
-daarna geeft Keycloak voor de eerste agent geen nieuw subject token meer uit. De werkplek haalt dat
-token daarom vlak ervoor op; na doorgeven kan de eerste agent zo hooguit vijf minuten verder.
+Handing over to a second agent needs a second consent in the same session. Keycloak accepts only one
+`delegation:client` agent per sign-in request, and the last consent replaces the previous one: after
+it, Keycloak issues no new subject token for the first agent. The workstation therefore obtains that
+token just before; after a handover the first agent can continue for five minutes at most.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ MAX_REDIRECTS = 10
 
 
 class WorkstationError(RuntimeError):
-    """Inloggen, toestemming of mandaatbeheer mislukte."""
+    """Sign-in, consent or delegation management failed."""
 
 
 def _pkce() -> tuple[str, str]:
@@ -49,19 +49,19 @@ def _pkce() -> tuple[str, str]:
 def _form(page: str, base: str) -> str:
     found = FORM_ACTION.search(page)
     if found is None:
-        raise WorkstationError("Keycloak toonde geen formulier; controleer gebruiker en scopes")
+        raise WorkstationError("Keycloak showed no form; check the user and the scopes")
     return urljoin(base, html.unescape(found.group(1)))
 
 
 def visible_text(page: str) -> str:
-    """Leesbare tekst van een HTML-pagina (voor het tonen van het toestemmingsscherm)."""
+    """Readable text of an HTML page (to show the consent screen)."""
     without_script = re.sub(r"<script.*?</script>", " ", page, flags=re.DOTALL)
     return re.sub(r"\s+", " ", html.unescape(TEXT.sub(" ", without_script))).strip()
 
 
 @dataclass
 class Tokens:
-    """Tokens van één Keycloak-sessie van de medewerker."""
+    """Tokens of one Keycloak session of the caseworker."""
 
     access_token: str
     refresh_token: str
@@ -71,12 +71,12 @@ class Tokens:
 
 @dataclass
 class Workstation:
-    """Werkplek-client van één medewerker.
+    """Workstation client of one caseworker.
 
     Attributes:
-        inst: Instellingen van de keten.
-        gebruiker: Gebruikersnaam in Keycloak.
-        wachtwoord: Wachtwoord van de gebruiker.
+        cfg: Settings of the stack.
+        user: Username in Keycloak.
+        password: Password of the user.
     """
 
     cfg: Settings
@@ -91,55 +91,57 @@ class Workstation:
     def _browser(self) -> httpx2.Client:
         browser = httpx2.Client(follow_redirects=False, timeout=30, cookies=self._cookies)
 
-        def unsafe_allow(_: httpx2.Response) -> None:
-            # Keycloak zet Secure-cookies; in de lokale HTTP-keten moeten ze toch terug.
+        def allow_insecure_cookies(_: httpx2.Response) -> None:
+            # Keycloak sets Secure cookies; over HTTP in the local stack they must still go back.
             for cookie in browser.cookies.jar:
                 cookie.secure = False
 
-        browser.event_hooks["response"] = [unsafe_allow]
+        browser.event_hooks["response"] = [allow_insecure_cookies]
         return browser
 
     def _is_callback(self, location: str) -> bool:
-        purpose, expected = urlsplit(location), urlsplit(self.cfg.redirect_uri)
-        return (purpose.scheme, purpose.netloc, purpose.path) == (
+        target, expected = urlsplit(location), urlsplit(self.cfg.redirect_uri)
+        return (target.scheme, target.netloc, target.path) == (
             expected.scheme,
             expected.netloc,
             expected.path,
         )
 
-    def _to_callback(self, browser: httpx2.Client, reply: httpx2.Response) -> httpx2.Response:
-        """Volg doorverwijzingen binnen Keycloak tot de redirect-URI of een pagina."""
+    def _follow_to_callback(
+        self, browser: httpx2.Client, reply: httpx2.Response
+    ) -> httpx2.Response:
+        """Follow redirects within Keycloak up to the redirect URI or a page."""
         for _ in range(MAX_REDIRECTS):
             location = reply.headers.get("location", "")
             if reply.status_code not in (302, 303) or self._is_callback(location):
                 return reply
             reply = browser.get(urljoin(str(reply.url), location))
-        raise WorkstationError(f"meer dan {MAX_REDIRECTS} doorverwijzingen tijdens het inloggen")
+        raise WorkstationError(f"more than {MAX_REDIRECTS} redirects during sign-in")
 
     def authorization_code(self, reply: httpx2.Response, state: str) -> str:
-        """Autorisatiecode uit het antwoord op de redirect-URI, na controle van state en iss.
+        """Authorization code from the response at the redirect URI, after checking state and iss.
 
         Raises:
-            WerkplekFout: Bij een ander antwoord, een afwijkende `state` of `iss`, of een fout
-                van Keycloak.
+            WorkstationError: On any other response, a different `state` or `iss`, or an error from
+                Keycloak.
         """
         location = reply.headers.get("location", "")
         if reply.status_code not in (302, 303) or not self._is_callback(location):
-            raise WorkstationError(f"geen autorisatiecode ontvangen (HTTP {reply.status_code})")
+            raise WorkstationError(f"no authorization code received (HTTP {reply.status_code})")
         params = {k: v[0] for k, v in parse_qs(urlsplit(location).query).items()}
         if not secrets.compare_digest(params.get("state", ""), state):
-            raise WorkstationError("state in het antwoord wijkt af; inloggen afgebroken")
+            raise WorkstationError("state in the response differs; sign-in aborted")
         if params.get("iss") != self.cfg.issuer:
-            raise WorkstationError(f"iss in het antwoord is {params.get('iss')!r}, niet de realm")
+            raise WorkstationError(f"iss in the response is {params.get('iss')!r}, not the realm")
         if "error" in params:
             description = params.get("error_description", "")
-            raise WorkstationError(f"Keycloak weigerde: {params['error']} {description}".strip())
+            raise WorkstationError(f"Keycloak refused: {params['error']} {description}".strip())
         if not params.get("code"):
-            raise WorkstationError("antwoord op de redirect-URI zonder autorisatiecode")
+            raise WorkstationError("response at the redirect URI without an authorization code")
         return params["code"]
 
     def _request(self, browser: httpx2.Client, scope: str) -> tuple[httpx2.Response, str, str]:
-        """Start een autorisatieverzoek met PKCE; geeft antwoord, state en code verifier."""
+        """Start an authorization request with PKCE; returns response, state and code verifier."""
         verifier, challenge = _pkce()
         state = secrets.token_urlsafe(16)
         reply = browser.get(
@@ -154,8 +156,8 @@ class Workstation:
                 "state": state,
                 "resource": self.cfg.resource_url,
                 "ui_locales": "nl",
-                # Elk mandaat opnieuw tonen: zonder dit slaat Keycloak een eerder
-                # goedgekeurd dossier (taak:...) over op het toestemmingsscherm.
+                # Show every delegation again: without this Keycloak skips a case approved earlier
+                # (task:...) on the consent screen.
                 "prompt": "consent",
             },
         )
@@ -164,8 +166,8 @@ class Workstation:
     def _consent(
         self, browser: httpx2.Client, reply: httpx2.Response
     ) -> tuple[httpx2.Response, str]:
-        """Klik op het toestemmingsscherm op "Ja"; geeft het antwoord en de schermtekst."""
-        reply = self._to_callback(browser, reply)
+        """Click "Ja" on the consent screen; returns the response and the screen text."""
+        reply = self._follow_to_callback(browser, reply)
         if reply.status_code != 200:
             return reply, ""
         screen = visible_text(reply.text)
@@ -174,10 +176,10 @@ class Workstation:
             _form(reply.text, str(reply.url)),
             data={**hidden, "accept": "Ja"},
         )
-        return self._to_callback(browser, reply), screen
+        return self._follow_to_callback(browser, reply), screen
 
     def _redeem(self, reply: httpx2.Response, state: str, verifier: str) -> dict[str, Any]:
-        """Wissel de autorisatiecode in voor tokens."""
+        """Exchange the authorization code for tokens."""
         return self._token(
             {
                 "grant_type": "authorization_code",
@@ -189,16 +191,16 @@ class Workstation:
         )
 
     def login(self, task: str, extra_scopes: tuple[str, ...] = ()) -> Tokens:
-        """Log in met PKCE, geef toestemming voor de agent en de taak, en bewaar de sessie.
+        """Sign in with PKCE, consent to the agent and the task, and keep the session.
 
         Args:
-            taak: Dossiernummer waarvoor de agent een mandaat krijgt, bijvoorbeeld `2026-0142`.
-            extra_scopes: Extra scopes, bijvoorbeeld `decision:make` voor een eigen besluit.
+            task: Case number the agent gets a delegation for, for example `2026-0142`.
+            extra_scopes: Extra scopes, for example `decision:make` for a decision of her own.
 
         Returns:
-            De tokens van de nieuwe sessie (blijven in de werkplek).
+            The tokens of the new session (they stay in the workstation).
         """
-        self.log_out()  # een nieuwe taak begint nooit naast een levende oude sessie
+        self.log_out()  # a new task never starts next to a live old session
         scope = " ".join(
             (
                 "openid",
@@ -224,16 +226,16 @@ class Workstation:
         return self.session
 
     def permit_handover(self, delegation_id: str) -> str:
-        """Sta toe dat de assistent dit dossier aan de beleidstoetser voorlegt (alleen lezen).
+        """Permit the assistant to hand this case to the policy checker (read only).
 
-        Een tweede toestemming in dezelfde Keycloak-sessie: het scherm noemt de tweede agent en de
-        taak. Daarna legt de API de toestemming vast bij het mandaat.
+        A second consent in the same Keycloak session: the screen names the second agent and the
+        task. After that the API records the permission with the delegation.
 
         Args:
-            delegation_id: Het actieve mandaat van de assistent.
+            delegation_id: The assistant's active delegation.
 
         Returns:
-            De tekst van het toestemmingsscherm.
+            The text of the consent screen.
         """
         kept = self.subject_token()
         scope = f"openid {self._checker_scope()} delegation:handover"
@@ -251,16 +253,16 @@ class Workstation:
             timeout=30,
         )
         if reply.status_code != 200:
-            raise WorkstationError(f"doorgeven niet vastgelegd: {reply.text[:300]}")
+            raise WorkstationError(f"handover permission not recorded: {reply.text[:300]}")
         return screen
 
     def _checker_scope(self) -> str:
         return f"delegation:client:{self.cfg.checker_id} task:{self.task}"
 
     def checker_subject_token(self) -> str:
-        """Token met `may_act` voor de tweede agent; de eerste kan er niets mee."""
+        """Token with `may_act` for the second agent; useless to the first."""
         if self._handover_refresh is None:
-            raise WorkstationError("doorgeven is niet toegestaan; vraag eerst toestemming")
+            raise WorkstationError("handover is not permitted; ask for consent first")
         reply = self._refresh(self._handover_refresh, f"openid {self._checker_scope()}")
         return reply["access_token"]
 
@@ -271,7 +273,7 @@ class Workstation:
             timeout=30,
         )
         if reply.status_code != 200:
-            raise WorkstationError(f"tokenverzoek geweigerd: {reply.text[:200]}")
+            raise WorkstationError(f"token request refused: {reply.text[:200]}")
         return reply.json()
 
     def _refresh(self, refresh_token: str, scope: str) -> dict[str, Any]:
@@ -284,54 +286,54 @@ class Workstation:
             }
         )
 
-    def _refine(self, scope: str) -> str:
+    def _downscope(self, scope: str) -> str:
         if self.session is None:
-            raise WorkstationError("niet ingelogd")
+            raise WorkstationError("not signed in")
         tokens = self._refresh(self.session.refresh_token, scope)
         self.session.refresh_token = tokens.get("refresh_token", self.session.refresh_token)
         return tokens["access_token"]
 
     def management_token(self) -> str:
-        """Token voor mandaatbeheer; verlaat de werkplek nooit."""
-        return self._refine(f"openid delegation:manage task:{self.task}")
+        """Token for delegation management; never leaves the workstation."""
+        return self._downscope(f"openid delegation:manage task:{self.task}")
 
     def subject_token(self) -> str:
-        """Token met `may_act` voor de agent; audience is alleen de agent zelf."""
+        """Token with `may_act` for the agent; its only audience is the agent itself."""
         if self._kept_subject is not None:
-            return self._kept_subject  # na de tweede toestemming geeft Keycloak geen nieuw meer
-        return self._refine(f"openid delegation:client:{self.cfg.agent_id} task:{self.task}")
+            return self._kept_subject  # after the second consent Keycloak issues no new one
+        return self._downscope(f"openid delegation:client:{self.cfg.agent_id} task:{self.task}")
 
     def own_token(self, scope: str) -> str:
-        """Token voor een eigen handeling van de medewerker, bijvoorbeeld een besluit."""
-        return self._refine(f"openid {scope}")
+        """Token for an action by the caseworker herself, for example a decision."""
+        return self._downscope(f"openid {scope}")
 
     def _api(self) -> str:
         return self.cfg.resource_url.rsplit("/", 1)[0]
 
-    def register_item_delegation(self) -> dict[str, Any]:
-        """Registreer het mandaat in de API met het beheertoken."""
+    def register_delegation(self) -> dict[str, Any]:
+        """Register the delegation in the API with the management token."""
         reply = httpx2.post(
             f"{self._api()}/delegations",
             headers={"Authorization": f"Bearer {self.management_token()}"},
             timeout=30,
         )
         if reply.status_code != 201:
-            raise WorkstationError(f"mandaat niet geregistreerd: {reply.text[:300]}")
+            raise WorkstationError(f"delegation not registered: {reply.text[:300]}")
         return reply.json()
 
     def revoke(self, delegation_id: str) -> None:
-        """Trek het mandaat in en beëindig daarna de Keycloak-sessie (vaste volgorde)."""
+        """Revoke the delegation, then end the Keycloak session (fixed order)."""
         reply = httpx2.delete(
             f"{self._api()}/delegations/{delegation_id}",
             headers={"Authorization": f"Bearer {self.management_token()}"},
             timeout=30,
         )
         if reply.status_code != 200:
-            raise WorkstationError(f"intrekken mislukt: {reply.text[:300]}")
+            raise WorkstationError(f"revocation failed: {reply.text[:300]}")
         self.log_out()
 
     def log_out(self) -> None:
-        """Beëindig de Keycloak-sessie; het subject token van de agent wordt daarmee inactief."""
+        """End the Keycloak session; that makes the agent's subject token inactive."""
         if self.session is None:
             return
         reply = httpx2.post(
@@ -343,5 +345,5 @@ class Workstation:
             timeout=30,
         )
         if reply.status_code not in (200, 204):
-            raise WorkstationError(f"uitloggen mislukt: HTTP {reply.status_code}")
+            raise WorkstationError(f"sign-out failed: HTTP {reply.status_code}")
         self.session = self._cookies = self._handover_refresh = self._kept_subject = None

@@ -1,4 +1,4 @@
-"""De beleidstoetser: planner, poort en A2A-aanroep, zonder Keycloak en zonder netwerk."""
+"""The policy checker: planner, gateway and A2A call, without Keycloak and without a network."""
 
 from __future__ import annotations
 
@@ -29,17 +29,17 @@ from delegation.checker.agent import PolicyChecker, checker_planner
 from delegation.checker.app import create_app
 from delegation.checker.card import agent_card
 from delegation.config import Settings
-from delegation.dpop import DPoPKey, ValidatedEvidence
+from delegation.dpop import DPoPKey, ValidatedProof
 from delegation.server.case_data import CASES
 from delegation.server.storage import Storage
-from delegation.server.tokens import Checked, TokenError
+from delegation.server.tokens import CheckedToken, TokenError
 
-CONFIG_VALUE = Settings(
+CONFIG = Settings(
     keycloak_url="http://keycloak:8080",
     realm="lindevoort",
     resource_url="http://case-mcp:8000/mcp",
-    lab_secrets_dir=Path("/onbestaand"),
-    db_path=Path("/onbestaand/db"),
+    lab_secrets_dir=Path("/nonexistent"),
+    db_path=Path("/nonexistent/db"),
     max_skew=2,
 )
 TOKEN = DelegatedToken("token-for-checker", "policy:check", "jti", 2**31)
@@ -102,7 +102,7 @@ def test_assistant_uses_the_findings_and_stops_without_them() -> None:
 
 
 class _Check:
-    """Nagebootste tokencontrole; de echte staat in test_tokens.py."""
+    """Simulated token check; the real one is in test_tokens.py."""
 
     def __init__(self, error: TokenError | None = None, **claims: Any) -> None:
         self.error = error
@@ -117,15 +117,15 @@ class _Check:
         }
         self.seen: list[tuple[Any, ...]] = []
 
-    def agent_token(self, *args: Any) -> Checked:
+    def agent_token(self, *args: Any) -> CheckedToken:
         self.seen.append(args)
         if self.error:
             raise self.error
-        return Checked(self.claims, ValidatedEvidence("jkt", str(uuid.uuid4()), int(time.time())))
+        return CheckedToken(self.claims, ValidatedProof("jkt", str(uuid.uuid4()), int(time.time())))
 
 
 class _Checker(PolicyChecker):
-    """De echte A2A-afhandeling, zonder de toets zelf."""
+    """The real A2A handling, without the check itself."""
 
     def __init__(self) -> None:
         super().__init__(cast(Any, None))
@@ -142,12 +142,12 @@ class _Broker:
 
 
 class Lab:
-    """Assistent en beleidstoetser in één proces, verbonden via een ASGI-transport."""
+    """Assistant and policy checker in one process, connected by an ASGI transport."""
 
     def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, check: _Check) -> None:
         self.check, self.checker = check, _Checker()
         storage = Storage(tmp_path / "checker.db", 2)
-        self.app = create_app(CONFIG_VALUE, self.checker, cast(Any, check), storage)
+        self.app = create_app(CONFIG, self.checker, cast(Any, check), storage)
         transport = httpx2.ASGITransport(app=self.app)
         original = httpx2.AsyncClient
         monkeypatch.setattr(
@@ -155,56 +155,56 @@ class Lab:
             "AsyncClient",
             lambda **options: original(transport=transport, **options),
         )
-        self.auth = CallAuth(cast(Any, _Broker()), TOKEN, CONFIG_VALUE.checker_url)
+        self.auth = CallAuth(cast(Any, _Broker()), TOKEN, CONFIG.checker_url)
 
     def ask(self, token: str | None = None) -> dict[str, Any]:
-        return asyncio.run(send_check(CONFIG_VALUE, self.auth, "2026-0142", token or subject()))
+        return asyncio.run(send_check(CONFIG, self.auth, "2026-0142", token or subject()))
 
 
 def test_a2a_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Officiële SDK aan beide kanten; token en bewijs gaan alleen naar het A2A-endpoint."""
+    """Official SDK on both sides; token and proof only go to the A2A endpoint."""
     lab = Lab(tmp_path, monkeypatch, _Check())
     token = subject()
     assert lab.ask(token)["missing"] == ["huurcontract"]
     assert lab.checker.asked == [("2026-0142", token)]
-    ((authorization, evidence, method, url),) = lab.check.seen
+    ((authorization, proof, method, url),) = lab.check.seen
     assert (authorization, method) == ("DPoP token-for-checker", "POST")
-    assert url == CONFIG_VALUE.checker_url
-    assert jwt.decode(evidence, options={"verify_signature": False})["htu"] == url
+    assert url == CONFIG.checker_url
+    assert jwt.decode(proof, options={"verify_signature": False})["htu"] == url
 
 
 @pytest.mark.parametrize(
     "answer",
-    [{}, {"missing": "alles"}, {"missing": [7]}, {"missing": [], "steps": ["x"]}],
+    [{}, {"missing": "everything"}, {"missing": [7]}, {"missing": [], "steps": ["x"]}],
 )
 def test_malformed_answer_is_an_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any]
 ) -> None:
-    """Een overgenomen tweede agent kan van alles terugsturen."""
+    """A hijacked second agent can send back anything."""
     lab = Lab(tmp_path, monkeypatch, _Check())
     lab.checker.answer = answer
-    assert "antwoord van de beleidstoetser" in lab.ask()["error"]
+    assert "policy checker reply" in lab.ask()["error"]
 
 
 def test_replayed_token_denied(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     lab = Lab(tmp_path, monkeypatch, _Check())
     lab.ask()
-    assert lab.ask()["error"] == "DENIED door de beleidstoetser: token is al eerder gebruikt"
+    assert lab.ask()["error"] == "DENIED by the policy checker: token was already used"
     assert len(lab.checker.asked) == 1
 
 
 @pytest.mark.parametrize(
     ("check", "message"),
     [
-        (_Check(TokenError("token is ingetrokken")), "token is ingetrokken"),
-        (_Check(scope="case:read"), "scope policy:check vereist"),
+        (_Check(TokenError("token revoked")), "token revoked"),
+        (_Check(scope="case:read"), "scope policy:check required"),
     ],
 )
 def test_denied_before_the_agent_sees_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, check: _Check, message: str
 ) -> None:
     lab = Lab(tmp_path, monkeypatch, check)
-    assert lab.ask()["error"] == f"DENIED door de beleidstoetser: {message}"
+    assert lab.ask()["error"] == f"DENIED by the policy checker: {message}"
     assert lab.checker.asked == []
 
 
@@ -212,9 +212,9 @@ def test_subject_token_of_another_caseworker_denied(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     lab = Lab(tmp_path, monkeypatch, _Check())
-    for token in (subject("sub-bram"), "geen-jwt"):
+    for token in (subject("sub-bram"), "not-a-jwt"):
         lab.check.claims["jti"] = str(uuid.uuid4())
-        assert "andere medewerker" in lab.ask(token)["error"]
+        assert "another caseworker" in lab.ask(token)["error"]
     assert lab.checker.asked == []
 
 
@@ -230,20 +230,20 @@ def test_card_with_another_endpoint_gets_no_token(
 
     monkeypatch.setattr(checker_app, "agent_card", forged)
     lab = Lab(tmp_path, monkeypatch, _Check())
-    assert "ander endpoint" in lab.ask()["error"]
+    assert "other than the agreed" in lab.ask()["error"]
     assert lab.check.seen == []
 
 
 @pytest.mark.parametrize(
     ("method", "url", "carries"),
     [
-        ("POST", CONFIG_VALUE.checker_url, True),
+        ("POST", CONFIG.checker_url, True),
         ("POST", "http://attacker.example/a2a", False),
         ("GET", "http://policy-checker:8001/.well-known/agent-card.json", False),
     ],
 )
 def test_token_only_goes_to_the_agreed_endpoint(method: str, url: str, carries: bool) -> None:
-    auth = CallAuth(cast(Any, _Broker()), TOKEN, CONFIG_VALUE.checker_url)
+    auth = CallAuth(cast(Any, _Broker()), TOKEN, CONFIG.checker_url)
     request = next(auth.auth_flow(httpx2.Request(method, url)))
     assert ("authorization" in request.headers) is carries
     assert ("dpop" in request.headers) is carries

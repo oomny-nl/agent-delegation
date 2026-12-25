@@ -1,13 +1,13 @@
-"""ASGI-poort voor het MCP-endpoint: tokencontrole per HTTP-verzoek.
+"""ASGI gateway for the MCP endpoint: token check per HTTP request.
 
-Elk verzoek naar `/mcp` (ook `initialize` en `tools/list`) vraagt een geldig, actief,
-DPoP-bound token van een toegelaten agent. Bij `tools/call` controleert de poort ook of het token
-de scope van die tool heeft (`403 insufficient_scope`). Daarna kent de tool zelf twee atomaire
-stappen: mandaatcontrole plus reservering van het token in één transactie, en vervolgens de
-wijziging plus haar auditrecord in één transactie.
+Every request to `/mcp` (also `initialize` and `tools/list`) needs a valid, active, DPoP-bound token
+of an admitted agent. For `tools/call` the gateway also checks that the token has the scope of that
+tool (`403 insufficient_scope`). After that the tool itself takes two atomic steps: delegation check
+plus reservation of the token in one transaction, then the change plus its audit record in one
+transaction.
 
-Het DPoP-bewijs wordt vergeleken met de URI van het ontvangen verzoek (schema, `Host` en pad), niet
-met een vaste URL. Een verzoek mag maar één `Authorization`- en één `DPoP`-header hebben.
+The DPoP proof is compared with the URI of the received request (scheme, `Host` and path), not with
+a fixed URL. A request may have only one `Authorization` and one `DPoP` header.
 """
 
 from __future__ import annotations
@@ -27,38 +27,38 @@ DPOP_ALGS = "ES256"
 
 
 def _header_text(text: str) -> str:
-    """Tekst binnen de tekenset van `error_description` (RFC 6750 §3): ASCII zonder `"` en `\\`.
+    """Text within the charset of `error_description` (RFC 6750 §3): ASCII without `"` and `\\`.
 
-    Accenten vallen weg ("één" wordt "een"); de JSON-body houdt de volledige tekst.
+    Accents are dropped ("é" becomes "e"); the JSON body keeps the full text.
     """
     ascii_text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
     return "".join(t for t in ascii_text.replace('"', "'") if " " <= t <= "~" and t != "\\")
 
 
 def challenge(
-    schema: str, error: TokenError, metadata_url: str | None, scope: str | None = None
+    scheme: str, error: TokenError, metadata_url: str | None, scope: str | None = None
 ) -> str:
-    """Bouw een WWW-Authenticate-waarde (RFC 6750 §3, RFC 9449 §7.1, RFC 9728 §5.1)."""
+    """Build a WWW-Authenticate value (RFC 6750 §3, RFC 9449 §7.1, RFC 9728 §5.1)."""
     description = _header_text(error.reason)
     parts = [f'error="{error.code}"', f'error_description="{description}"']
-    if schema == "DPoP":
+    if scheme == "DPoP":
         parts.insert(0, f'algs="{DPOP_ALGS}"')
     if scope:
         parts.append(f'scope="{scope}"')
     if metadata_url:
         parts.append(f'resource_metadata="{metadata_url}"')
-    return f"{schema} " + ", ".join(parts)
+    return f"{scheme} " + ", ".join(parts)
 
 
 MAX_BODY = 64 * 1024
 
 
 class TooLarge(Exception):
-    """Verzoek groter dan MAX_BODY."""
+    """Request larger than MAX_BODY."""
 
 
 async def read_body(receive: Receive) -> bytes:
-    """Lees de volledige body; `TeGroot` boven MAX_BODY."""
+    """Read the full body; `TooLarge` above MAX_BODY."""
     parts: list[bytes] = []
     size = 0
     while True:
@@ -72,38 +72,38 @@ async def read_body(receive: Receive) -> bytes:
             return b"".join(parts)
 
 
-SINGLE = {
+SINGLE_HEADERS = {
     "authorization": ("invalid_request", 400),
-    "dpop": ("invalid_dpop_proof", 401),  # RFC 9449 §4.3 punt 1
+    "dpop": ("invalid_dpop_proof", 401),  # RFC 9449 §4.3 item 1
 }
 
 
 def headers(raw: list[tuple[bytes, bytes]]) -> dict[str, str]:
-    """ASGI-headers als dict, met een harde eis op enkelvoudige authenticatieheaders.
+    """ASGI headers as a dict, with a hard rule that authentication headers occur once.
 
-    Header-bytes worden als latin-1 gelezen (zoals HTTP ze definieert), zodat willekeurige bytes
-    nooit tot een serverfout leiden; een ongeldig token of bewijs faalt daarna in de controle.
+    Header bytes are read as latin-1 (as HTTP defines them), so arbitrary bytes never cause a server
+    error; an invalid token or proof fails in the check that follows.
 
     Raises:
-        TokenFout: Als `Authorization` of `DPoP` meer dan één keer voorkomt.
+        TokenError: If `Authorization` or `DPoP` occurs more than once.
     """
     outcome: dict[str, str] = {}
-    for name_raw, value_raw in raw:
-        name = name_raw.decode("latin-1").lower()
-        if name in outcome and name in SINGLE:
-            code, status = SINGLE[name]
-            raise TokenError(f"header {name} komt meer dan één keer voor", code, status)
-        outcome[name] = value_raw.decode("latin-1")
+    for raw_name, raw_value in raw:
+        name = raw_name.decode("latin-1").lower()
+        if name in outcome and name in SINGLE_HEADERS:
+            code, status = SINGLE_HEADERS[name]
+            raise TokenError(f"header {name} occurs more than once", code, status)
+        outcome[name] = raw_value.decode("latin-1")
     return outcome
 
 
-def received_uri(scope: Scope, head: dict[str, str]) -> str:
-    """URI van het ontvangen verzoek zonder query: schema, `Host` en pad."""
-    return f"{scope['scheme']}://{head.get('host', '')}{scope['path']}"
+def received_uri(scope: Scope, received: dict[str, str]) -> str:
+    """URI of the received request without query: scheme, `Host` and path."""
+    return f"{scope['scheme']}://{received.get('host', '')}{scope['path']}"
 
 
 def _tool_call(body: bytes) -> tuple[str | None, str | None]:
-    """Toolnaam en dossier uit een JSON-RPC `tools/call`, anders (None, None)."""
+    """Tool name and case from a JSON-RPC `tools/call`, otherwise (None, None)."""
     try:
         request = json.loads(body)
     except ValueError:
@@ -119,14 +119,14 @@ def _tool_call(body: bytes) -> tuple[str | None, str | None]:
 
 
 class AgentGateway:
-    """ASGI-middleware die `/mcp` afschermt.
+    """ASGI middleware that protects `/mcp`.
 
     Args:
-        app: De MCP-app.
-        controle: Tokencontrole.
-        opslag: Opslag voor eenmalige DPoP-bewijzen en audit.
-        toolscopes: Toolnaam naar vereiste scope.
-        metadata_url: URL van de Protected Resource Metadata.
+        app: The MCP app.
+        check: Token check.
+        storage: Storage for single-use DPoP proofs and audit.
+        tool_scopes: Tool name to required scope.
+        metadata_url: URL of the Protected Resource Metadata.
     """
 
     def __init__(
@@ -144,14 +144,14 @@ class AgentGateway:
         self.metadata_url = metadata_url
 
     async def _deny(self, send: Send, error: TokenError, scope: str | None = None) -> None:
-        head = challenge("DPoP", error, self.metadata_url, scope)
+        header = challenge("DPoP", error, self.metadata_url, scope)
         body = json.dumps({"error": error.code, "error_description": error.reason}).encode()
         await send(
             {
                 "type": "http.response.start",
                 "status": error.status,
                 "headers": [
-                    (b"www-authenticate", head.encode()),
+                    (b"www-authenticate", header.encode()),
                     (b"content-type", b"application/json"),
                 ],
             }
@@ -159,26 +159,26 @@ class AgentGateway:
         await send({"type": "http.response.body", "body": body})
 
     def _verify(self, scope: Scope, tool: str | None) -> dict[str, Any]:
-        head = headers(scope["headers"])
+        received = headers(scope["headers"])
         checked = self.check().agent_token(
-            head.get("authorization", ""),
-            head.get("dpop"),
+            received.get("authorization", ""),
+            received.get("dpop"),
             scope["method"],
-            received_uri(scope, head),
+            received_uri(scope, received),
         )
-        evidence = checked.evidence
+        proof = checked.proof
         claims = checked.claims
-        if evidence is None or not self.storage().dpop_evidence_single_use(
-            evidence.jkt, evidence.jti, evidence.iat + 120
+        if proof is None or not self.storage().reserve_dpop_proof(
+            proof.jkt, proof.jti, proof.iat + 120
         ):
             raise TokenError(
-                "DPoP-bewijs is al eerder gebruikt", code="invalid_dpop_proof", claims=claims
+                "DPoP proof was already used", code="invalid_dpop_proof", claims=claims
             )
         if tool is not None:
             required = self.tool_scopes.get(tool)
             if required is None or required not in checked.scopes:
                 raise TokenError(
-                    f"tool {tool} vereist scope {required}",
+                    f"tool {tool} requires scope {required}",
                     code="insufficient_scope",
                     status=403,
                     claims=claims,
@@ -196,14 +196,14 @@ class AgentGateway:
                 "reason": error.reason,
                 "error": error.code,
                 "caseworker": sub,
-                "user": self.storage().user_before_sub(sub) if sub else None,
+                "user": self.storage().user_for_sub(sub) if sub else None,
                 "agent": actor(error.claims),
                 "token_jti": error.claims.get("jti"),
             }
         )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Verwerk een ASGI-verzoek."""
+        """Handle an ASGI request."""
         if scope["type"] != "http" or not scope["path"].startswith("/mcp"):
             await self.app(scope, receive, send)
             return
@@ -213,7 +213,7 @@ class AgentGateway:
             record = {
                 "decision": "denied",
                 "layer": "api-gateway",
-                "reason": f"verzoek groter dan {MAX_BODY} bytes",
+                "reason": f"request larger than {MAX_BODY} bytes",
                 "error": "too_large",
             }
             await anyio.to_thread.run_sync(self.storage().audit, record)
@@ -233,11 +233,11 @@ class AgentGateway:
         scope.setdefault("state", {})["agent_claims"] = claims
         sent = False
 
-        async def repeat() -> Message:
+        async def replay() -> Message:
             nonlocal sent
             if sent:
                 return await receive()
             sent = True
             return {"type": "http.request", "body": body, "more_body": False}
 
-        await self.app(scope, repeat, send)
+        await self.app(scope, replay, send)

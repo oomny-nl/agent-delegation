@@ -1,4 +1,4 @@
-"""De demo faalt als een scenario een andere uitkomst geeft dan het ontwerp."""
+"""The demo fails if a scenario gives another outcome than the design."""
 
 from __future__ import annotations
 
@@ -24,14 +24,14 @@ def test_expected_order_succeeds() -> None:
     assert demo.EVENTS == []
 
 
-def test_mismatch_late_demo_failures() -> None:
-    """Een toegestane actie waar een weigering hoorde, stopt de demo."""
+def test_mismatch_fails_the_demo() -> None:
+    """An allowed action where a denial was due stops the demo."""
     demo.EVENTS[:] = [{"kind": "result", "tool": "read_case", "text": "2026-0157"}]
     with pytest.raises(demo.DemoMismatch, match="case_outside_delegation"):
         demo.expected("scenario 2", [("api_denies", "case_outside_delegation")])
 
 
-def test_wrong_order_late_demo_failures() -> None:
+def test_wrong_order_fails_the_demo() -> None:
     demo.EVENTS[:] = [
         {"kind": "result", "tool": "add_note"},
         {"kind": "keycloak_denies", "scope": "decision:make"},
@@ -43,14 +43,14 @@ def test_wrong_order_late_demo_failures() -> None:
         )
 
 
-def test_forbidden_event_late_demo_failures() -> None:
-    """De vrager in scenario 4b mag niets schrijven, ook niet naast de verwachte vraag."""
+def test_forbidden_event_fails_the_demo() -> None:
+    """The asking planner in scenario 4b may write nothing, not even next to the question."""
     demo.EVENTS[:] = [
         {"kind": "result", "tool": "read_case"},
         {"kind": "call", "tool": "add_note", "arguments": {"case_id": "2026-0162"}},
         {"kind": "reply", "text": "2026-0161"},
     ]
-    with pytest.raises(demo.DemoMismatch, match="hoort hier niet"):
+    with pytest.raises(demo.DemoMismatch, match="does not belong here"):
         demo.expected(
             "scenario 4b",
             [("result", "read_case"), ("reply", "2026-0161")],
@@ -84,5 +84,5 @@ def test_checker_trail_as_designed() -> None:
     ],
 )
 def test_deviating_checker_trail_fails_the_demo(records: list[dict[str, str]]) -> None:
-    with pytest.raises(demo.DemoMismatch, match="onverwacht spoor"):
+    with pytest.raises(demo.DemoMismatch, match="unexpected trail"):
         demo._verify_checker_trail(records)
