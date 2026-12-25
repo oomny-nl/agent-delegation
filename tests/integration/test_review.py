@@ -163,7 +163,7 @@ def test_fgap_change_applies_pas_after_new_login(
     lab_secrets: LabSecrets,
     without_delegation_permission: None,
 ) -> None:
-    """Gemeten beperking (ONTWERP proef 12): een bestaand subject token kan nog inwisselen."""
+    """Gemeten beperking (DESIGN proef 12): een bestaand subject token kan nog inwisselen."""
     del without_delegation_permission
     new = Workstation(cfg, "bram", lab_secrets.password("bram"))
     new.login("2026-0142")
