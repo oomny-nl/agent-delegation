@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  kwaliteit:
+  quality:
     name: Lint, type checks and unit tests
     runs-on: ubuntu-24.04
     steps:
@@ -64,7 +64,7 @@ jobs:
       - run: terraform init -backend=false -input=false
       - run: terraform validate
 
-  lab_secrets:
+  secret_scan:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-24.04
     steps:
@@ -73,6 +73,6 @@ jobs:
           fetch-depth: 0
       - name: gitleaks
         env:
-          # v8.30.1, op digest gepind (multi-arch index)
+          # v8.30.1, pinned by digest (multi-arch index)
           GITLEAKS: ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
         run: docker run --rm -v "$PWD:/repo" "$GITLEAKS" git /repo --redact --verbose
