@@ -42,7 +42,7 @@ def _verify(reply: httpx2.Response, step: str) -> httpx2.Response:
     if reply.status_code >= 400:
         raise BootstrapError(
             f"{step}: HTTP {reply.status_code} {reply.text[:300]}. "
-            "Check that Keycloak 26.8.3 runs with the features from compose.yaml."
+            "Check that Keycloak 26.8.4 runs with the features from compose.yaml."
         )
     return reply
 

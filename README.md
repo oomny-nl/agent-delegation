@@ -66,7 +66,7 @@ cost.
 make demo
 ```
 
-This starts Keycloak 26.8.3, configures the realm, starts the case API and the policy checker, plays
+This starts Keycloak 26.8.4, configures the realm, starts the case API and the policy checker, plays
 five scenarios and then verifies the audit log. Add `SHOW_TRACE=1` to print the evidence table. If an
 outcome deviates from the design, the demo stops with a non-zero exit code. `make integration` runs
 the 83 integration tests against the same stack.
@@ -254,7 +254,7 @@ Keycloak does with it. Measured on Keycloak 26.8.3 on 25 December 2026, and repe
 
 Keycloak merged nested delegation chains into its main branch in December 2026
 ([blog post](https://www.keycloak.org/2026/12/keycloak-as-authorization-server-for-multi-hop-delegation)).
-That code is not in 26.8.3 and is not tested here.
+That code is not in 26.8.3 or 26.8.4 and is not tested here.
 
 So the chain in this repo consists of two delegations by Sanne, and not of one token that travels
 along:
@@ -416,7 +416,7 @@ without that role was not tried. West Europe refused a managed identity for the 
 - A failed sign-in that leaves a workplace session behind blocks a new registration until that
   session is signed out or expires. When in doubt, the API refuses.
 - The demo runs over HTTP inside Docker. DPoP does not replace TLS.
-- In Keycloak 26.8.3 the last consent in a session replaces the previous one. After permitting the
+- In Keycloak 26.8.4 the last consent in a session replaces the previous one. After permitting the
   handover, the assistant therefore continues with the subject token it already has, for five minutes
   at most. After that Sanne signs in again.
 - A subtask ends when the token the assistant used to register it expires, so after 60 seconds at most.
@@ -451,7 +451,7 @@ without that role was not tried. West Europe refused a managed identity for the 
   process.
 - Data the agent legitimately reads can end up in its output. That needs data minimisation and
   output controls.
-- The chain is one step long, between two fixed agents of the same organisation. Keycloak 26.8.3
+- The chain is one step long, between two fixed agents of the same organisation. Keycloak 26.8.4
   does not put the intermediate step in the token: `act` names the second agent only. Which agent
   handed over is recorded by the case API, so another API would not see it.
 - The caseworker cannot withdraw only the permission to hand over. She revokes the whole delegation.

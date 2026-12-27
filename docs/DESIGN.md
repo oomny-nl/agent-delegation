@@ -39,7 +39,7 @@ Proofs 1 to 21 were first measured on 17 October 2026 in a spike against
 `quay.io/keycloak/keycloak:26.8.1` (digest `sha256:79c623a2…6d244`). Proofs 22 to 31 were measured on
 25 December 2026 against 26.8.3. Features used: `token-exchange-delegation`, `parameterized-scopes`
 and `admin-fine-grained-authz:v2`. The right-hand column names the integration test that repeats the
-measurement against the running stack, on the Keycloak version pinned in `compose.yaml` (26.8.3).
+measurement against the running stack, on the Keycloak version pinned in `compose.yaml` (26.8.4).
 
 ### One agent
 
@@ -188,7 +188,7 @@ Consequences for the design:
 
 | Component | Role | Technology |
 |---|---|---|
-| Keycloak 26.8.3, pinned by digest | Identity provider and STS | Idempotent bootstrap script using the Admin REST API (realm, clients, scopes, FGAP permission, agent keys, client policy with the `may-act` executor); a marker file in the secrets directory records that the realm is complete |
+| Keycloak 26.8.4, pinned by digest | Identity provider and STS | Idempotent bootstrap script using the Admin REST API (realm, clients, scopes, FGAP permission, agent keys, client policy with the `may-act` executor); a marker file in the secrets directory records that the realm is complete |
 | `workstation` | Caseworker sign-in, requests delegation and task | Public client with PKCE and consent; in the demo a CLI that fills in the sign-in and consent forms headless, like a browser |
 | `case_assistant` | The agent | Python 3.13, LangGraph, MCP client; confidential client with `private_key_jwt` and a separate DPoP key (both generated locally, not in git) |
 | `policy_checker` | The second agent, read only | Container of its own without a published port; A2A 1.0 server built with the official `a2a-sdk`; the same LangGraph loop and MCP client; its own client key and DPoP key |
