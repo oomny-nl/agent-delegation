@@ -1,4 +1,4 @@
-"""Behaviour of Keycloak 26.8.3 the design relies on (DESIGN.md section 3, proofs 1 to 21)."""
+"""Behaviour of Keycloak 26.8.4 the design relies on (DESIGN.md section 3, proofs 1 to 21)."""
 
 from __future__ import annotations
 

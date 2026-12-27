@@ -9,7 +9,7 @@ Every step has its own 60-second token with one receiver:
    consented to for the checker travels along; the assistant cannot exchange it.
 
 Passing on the assistant's own token is pointless: it is bound to the assistant's DPoP key, and
-Keycloak 26.8.3 refuses a delegated token as input for a new exchange.
+Keycloak 26.8.4 refuses a delegated token as input for a new exchange.
 """
 
 from __future__ import annotations

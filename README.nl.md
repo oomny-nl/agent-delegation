@@ -67,7 +67,7 @@ kosten.
 make demo LANGUAGE=nl
 ```
 
-Dat start Keycloak 26.8.3, richt de realm in, start de dossier-API en de beleidstoetser, speelt vijf
+Dat start Keycloak 26.8.4, richt de realm in, start de dossier-API en de beleidstoetser, speelt vijf
 scenario's af en controleert daarna het auditlog. Met `SHOW_TRACE=1` volgt de bewijstabel. Wijkt een
 uitkomst af van het ontwerp, dan stopt de demo met een foutstatus. `make integration` draait de
 83 integratietests tegen dezelfde keten.
@@ -255,7 +255,7 @@ vraag is wat Keycloak daarmee doet. Gemeten op Keycloak 26.8.3 op 25-12-2026, en
 
 Keycloak heeft geneste delegatieketens in december 2026 in de hoofdtak opgenomen
 ([blog](https://www.keycloak.org/2026/12/keycloak-as-authorization-server-for-multi-hop-delegation)).
-Die code zit niet in 26.8.3 en is hier niet getest.
+Die code zit niet in 26.8.3 of 26.8.4 en is hier niet getest.
 
 De keten in deze repo bestaat daarom uit twee machtigingen van Sanne, en niet uit één token dat
 meereist:
@@ -418,7 +418,7 @@ managed identity aan ("not accepting new customers"), dus de meting liep met
 - Een mislukte login die een werkpleksessie achterlaat, blokkeert een nieuwe registratie tot die
   sessie is uitgelogd of verlopen. Bij twijfel weigert de API.
 - De demo draait over HTTP binnen Docker. DPoP vervangt TLS niet.
-- In Keycloak 26.8.3 vervangt de laatste toestemming in een sessie de vorige. Na het toestaan van
+- In Keycloak 26.8.4 vervangt de laatste toestemming in een sessie de vorige. Na het toestaan van
   doorgeven gaat de assistent daarom verder met het subject token dat hij al heeft, hooguit vijf
   minuten. Daarna logt Sanne opnieuw in.
 - Een deeltaak eindigt als het token verloopt waarmee de assistent hem aanmeldde, dus na hooguit 60
@@ -453,7 +453,7 @@ managed identity aan ("not accepting new customers"), dus de meting liep met
   horen in een proces.
 - Gegevens die de agent legitiem leest, kunnen in zijn uitvoer terechtkomen. Daarvoor zijn
   dataminimalisatie en outputcontrole nodig.
-- De keten is één stap lang, tussen twee vaste agents van dezelfde organisatie. Keycloak 26.8.3 zet de
+- De keten is één stap lang, tussen twee vaste agents van dezelfde organisatie. Keycloak 26.8.4 zet de
   tussenstap niet in het token: `act` noemt alleen de tweede agent. Welke agent doorgaf, legt de
   dossier-API vast; een andere API zou dat dus niet zien.
 - De medewerker kan de toestemming om door te geven niet los intrekken. Ze trekt het hele mandaat in.

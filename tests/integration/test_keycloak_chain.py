@@ -1,4 +1,4 @@
-"""What Keycloak 26.8.3 does with a chain of two agents (DESIGN.md section 3, proofs 22 to 31).
+"""What Keycloak 26.8.4 does with a chain of two agents (DESIGN.md section 3, proofs 22 to 31).
 
 In short: Keycloak gives the first agent a token with the second agent as receiver, but that token
 is no input for a next exchange. `act` is never nested. The chain therefore relies on a separate

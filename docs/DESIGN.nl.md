@@ -40,7 +40,7 @@ Proef 1 tot en met 21 zijn op 17-10-2026 voor het eerst gemeten in een spike teg
 25-12-2026 gemeten tegen 26.8.3. Gebruikte features: `token-exchange-delegation`,
 `parameterized-scopes` en `admin-fine-grained-authz:v2`. De rechterkolom noemt de integratietest die de
 meting tegen de draaiende keten herhaalt, op de Keycloak-versie die in `compose.yaml` gepind staat
-(26.8.3).
+(26.8.4).
 
 ### Eén agent
 
@@ -190,7 +190,7 @@ Gevolgen voor het ontwerp:
 
 | Component | Rol | Technologie |
 |---|---|---|
-| Keycloak 26.8.3, digest gepind | Identity provider en STS | Idempotent bootstrapscript via de Admin REST API (realm, clients, scopes, FGAP-permissie, agentsleutels, client policy met de `may-act` executor); een markering in de geheimenmap legt vast dat de realm af is |
+| Keycloak 26.8.4, digest gepind | Identity provider en STS | Idempotent bootstrapscript via de Admin REST API (realm, clients, scopes, FGAP-permissie, agentsleutels, client policy met de `may-act` executor); een markering in de geheimenmap legt vast dat de realm af is |
 | `workstation` | Werkplek: inlog medewerker, vraagt delegatie en taak | Public client met PKCE en consent; in de demo een CLI die het login- en consentformulier headless invult, zoals een browser |
 | `case_assistant` | De dossierassistent (de agent) | Python 3.13, LangGraph, MCP-client; confidential client met `private_key_jwt` en een aparte DPoP-sleutel (beide lokaal gegenereerd, niet in git) |
 | `policy_checker` | De beleidstoetser (de tweede agent), leest alleen | Eigen container zonder gepubliceerde poort; A2A 1.0-server met de officiële `a2a-sdk`; dezelfde LangGraph-lus en MCP-client; eigen clientsleutel en DPoP-sleutel |
