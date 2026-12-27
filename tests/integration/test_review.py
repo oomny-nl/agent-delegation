@@ -1,4 +1,4 @@
-"""Aanvullende proeven: vervanging, RFC 7009, FGAP, introspectie-audience, DPoP-negatieven."""
+"""Additional checks: replacement, RFC 7009, FGAP, introspection audience, DPoP negatives."""
 
 from __future__ import annotations
 
@@ -32,25 +32,25 @@ pytestmark = pytest.mark.integration
 
 
 def read(token: str) -> dict[str, Any]:
-    """Claims lezen voor inspectie; de API controleert de handtekening."""
+    """Read claims for inspection; the API verifies the signature."""
     return jwt.decode(token, options={"verify_signature": False})
 
 
 def test_replacement_requires_previous_session_to_end(
     cfg: Settings, lab_secrets: LabSecrets, broker: Broker
 ) -> None:
-    """A ingetrokken, sessie A leeft nog: mandaat B wordt geweigerd tot A is uitgelogd."""
+    """A revoked, session A still alive: delegation B is refused until A has signed out."""
     api = cfg.resource_url.rsplit("/", 1)[0]
     a = Workstation(cfg, "sanne", lab_secrets.password("sanne"))
     a.login("2026-0142")
-    delegation_a = a.register_item_delegation()
+    delegation_a = a.register_delegation()
     subject_a = a.subject_token()
     revoked = httpx2.delete(
         f"{api}/delegations/{delegation_a['id']}",
         headers={"Authorization": f"Bearer {a.management_token()}"},
         timeout=10,
     )
-    assert revoked.status_code == 200  # intrekken, maar (nog) niet uitloggen
+    assert revoked.status_code == 200  # revoked, but not signed out (yet)
     b = Workstation(cfg, "sanne", lab_secrets.password("sanne"))
     b.login("2026-0143")
     delegation_b: dict[str, Any] | None = None
@@ -61,10 +61,10 @@ def test_replacement_requires_previous_session_to_end(
             timeout=10,
         )
         assert attempt.status_code == 409, attempt.text
-        assert "sessie van een eerder mandaat" in attempt.json()["error"]
-        assert "sessie van een eerder mandaat" in str(_audit(cfg)[-1].get("reason"))
+        assert "session of an earlier delegation" in attempt.json()["error"]
+        assert "session of an earlier delegation" in str(_audit(cfg)[-1].get("reason"))
         a.log_out()
-        delegation_b = b.register_item_delegation()
+        delegation_b = b.register_delegation()
         assert delegation_b["case_id"] == "2026-0143"
         with pytest.raises(DelegationDenied):
             broker.delegated(subject_a, "case:read")
@@ -78,10 +78,10 @@ def test_replacement_requires_previous_session_to_end(
 def test_parallel_workstation_session_blocks_registration(
     cfg: Settings, lab_secrets: LabSecrets, broker: Broker
 ) -> None:
-    """Een tweede werkpleksessie zonder mandaat blokkeert registratie tot zij is uitgelogd.
+    """A second workstation session without a delegation blocks registration until it signs out.
 
-    Het gedelegeerde token draagt geen `sid`. Zonder deze controle zou het subject token van de
-    parallelle sessie (taak 2026-0142) tokens opleveren die onder mandaat B (2026-0143) vallen.
+    The delegated token carries no `sid`. Without this check the subject token of the parallel
+    session (task 2026-0142) would yield tokens that fall under delegation B (2026-0143).
     """
     api = cfg.resource_url.rsplit("/", 1)[0]
     parallel = Workstation(cfg, "sanne", lab_secrets.password("sanne"))
@@ -97,9 +97,9 @@ def test_parallel_workstation_session_blocks_registration(
             timeout=10,
         )
         assert attempt.status_code == 409, attempt.text
-        assert attempt.json()["error"] == "Another workstation session is still active"
+        assert attempt.json()["error"] == "another workstation session is still active"
         parallel.log_out()
-        delegation_b = b.register_item_delegation()
+        delegation_b = b.register_delegation()
         with pytest.raises(DelegationDenied):
             broker.delegated(subject_parallel, "case:read")
     finally:
@@ -121,7 +121,7 @@ def test_rfc7009_revocation_of_one_token(grant: Any, broker: Broker, cfg: Settin
             "client_assertion_type": ASSERTION_TYPE,
             "client_assertion": broker._assertion(),
         },
-        headers={"DPoP": broker.dpop.evidence("POST", f"{cfg.oidc}/revoke")},
+        headers={"DPoP": broker.dpop.proof("POST", f"{cfg.oidc}/revoke")},
         timeout=10,
     )
     assert reply.status_code == 200, reply.text
@@ -137,7 +137,7 @@ def without_delegation_permission(admin: httpx2.Client, cfg: Settings) -> Iterat
     ap = admin.get(f"/{r}/clients", params={"clientId": "admin-permissions"}).json()[0]["id"]
     base = f"/{r}/clients/{ap}/authz/resource-server"
     permission = next(
-        p for p in admin.get(f"{base}/permission").json() if "on_behalf_of" in p["name"]
+        p for p in admin.get(f"{base}/permission").json() if "may-act-for" in p["name"]
     )
     complete = admin.get(f"{base}/permission/scope/{permission['id']}").json()
     policy = [
@@ -156,14 +156,14 @@ def without_delegation_permission(admin: httpx2.Client, cfg: Settings) -> Iterat
     assert admin.post(f"{base}/permission/scope", json=recovery).status_code == 201
 
 
-def test_fgap_change_applies_pas_after_new_login(
+def test_fgap_change_applies_only_after_a_new_login(
     grant: Any,
     broker: Broker,
     cfg: Settings,
     lab_secrets: LabSecrets,
     without_delegation_permission: None,
 ) -> None:
-    """Gemeten beperking (DESIGN proef 12): een bestaand subject token kan nog inwisselen."""
+    """Measured limitation (DESIGN proof 12): an existing subject token can still be exchanged."""
     del without_delegation_permission
     new = Workstation(cfg, "bram", lab_secrets.password("bram"))
     new.login("2026-0142")
@@ -181,7 +181,7 @@ def test_existing_subject_token_after_fgap_change(
     ap = admin.get(f"/{r}/clients", params={"clientId": "admin-permissions"}).json()[0]["id"]
     base = f"/{r}/clients/{ap}/authz/resource-server"
     permission = next(
-        p for p in admin.get(f"{base}/permission").json() if "on_behalf_of" in p["name"]
+        p for p in admin.get(f"{base}/permission").json() if "may-act-for" in p["name"]
     )
     policy = [
         p["id"]
@@ -221,7 +221,7 @@ def test_introspection_by_client_outside_audience(
 ) -> None:
     token = broker.delegated(grant().subject_token, "case:read")
     secret = str(uuid.uuid4())
-    name = f"buitenstaander-{uuid.uuid4().hex[:6]}"
+    name = f"outsider-{uuid.uuid4().hex[:6]}"
     admin.post(
         f"/{cfg.realm}/clients",
         json={
@@ -243,7 +243,7 @@ def test_introspection_by_client_outside_audience(
         admin.delete(f"/{cfg.realm}/clients/{internal}")
 
 
-def _evidence(broker: Broker, cfg: Settings, value: str, **otherwise: Any) -> str:
+def _proof(broker: Broker, cfg: Settings, value: str, **overrides: Any) -> str:
     claims = {
         "jti": str(uuid.uuid4()),
         "htm": "POST",
@@ -251,27 +251,31 @@ def _evidence(broker: Broker, cfg: Settings, value: str, **otherwise: Any) -> st
         "iat": int(time.time()),
         "ath": token_hash(value),
     }
-    head = {"typ": "dpop+jwt", "jwk": broker.dpop.public_jwk, **otherwise.pop("head", {})}
-    claims.update(otherwise)
-    return jwt.encode(claims, broker.dpop.key_priv, algorithm="ES256", headers=head)
+    header = {"typ": "dpop+jwt", "jwk": broker.dpop.public_jwk, **overrides.pop("header", {})}
+    claims.update(overrides)
+    return jwt.encode(claims, broker.dpop.private_key, algorithm="ES256", headers=header)
 
 
 @pytest.mark.parametrize(
-    "otherwise",
-    [{"iat": int(time.time()) - 600}, {"ath": token_hash("other-token")}, {"head": {"typ": "jwt"}}],
+    "overrides",
+    [
+        {"iat": int(time.time()) - 600},
+        {"ath": token_hash("other-token")},
+        {"header": {"typ": "jwt"}},
+    ],
     ids=["expired", "other-token", "wrong-typ"],
 )
-def test_dpop_negatives_in_the_chain(
-    grant: Any, broker: Broker, cfg: Settings, otherwise: dict[str, Any]
+def test_dpop_negatives_against_the_stack(
+    grant: Any, broker: Broker, cfg: Settings, overrides: dict[str, Any]
 ) -> None:
     token = broker.delegated(grant().subject_token, "case:read")
-    evidence = _evidence(broker, cfg, token.value, **otherwise)
-    reply = call(cfg, token, "read_case", {"case_id": "2026-0142"}, broker.dpop, evidence=evidence)
+    proof = _proof(broker, cfg, token.value, **overrides)
+    reply = call(cfg, token, "read_case", {"case_id": "2026-0142"}, broker.dpop, proof=proof)
     assert reply.status_code == 401
     assert 'error="invalid_dpop_proof"' in reply.headers["www-authenticate"]
 
 
-def test_symmetric_dpop_evidence(grant: Any, broker: Broker, cfg: Settings) -> None:
+def test_symmetric_dpop_proof(grant: Any, broker: Broker, cfg: Settings) -> None:
     token = broker.delegated(grant().subject_token, "case:read")
     claims = {
         "jti": "x",
@@ -280,18 +284,18 @@ def test_symmetric_dpop_evidence(grant: Any, broker: Broker, cfg: Settings) -> N
         "iat": int(time.time()),
         "ath": token_hash(token.value),
     }
-    evidence = jwt.encode(
+    proof = jwt.encode(
         claims, "x" * 40, "HS256", headers={"typ": "dpop+jwt", "jwk": broker.dpop.public_jwk}
     )
-    reply = call(cfg, token, "read_case", {"case_id": "2026-0142"}, broker.dpop, evidence=evidence)
+    reply = call(cfg, token, "read_case", {"case_id": "2026-0142"}, broker.dpop, proof=proof)
     assert reply.status_code == 401
 
 
-def test_concurrent_same_evidence(grant: Any, broker: Broker, cfg: Settings) -> None:
+def test_concurrent_same_proof(grant: Any, broker: Broker, cfg: Settings) -> None:
     token = broker.delegated(grant().subject_token, "case:read")
-    evidence = broker.dpop.evidence("POST", cfg.resource_url, access_token=token.value)
+    proof = broker.dpop.proof("POST", cfg.resource_url, access_token=token.value)
 
-    async def all() -> list[int]:
+    async def run_all() -> list[int]:
         attempts = [
             asyncio.to_thread(
                 lambda: (
@@ -301,7 +305,7 @@ def test_concurrent_same_evidence(grant: Any, broker: Broker, cfg: Settings) -> 
                         "read_case",
                         {"case_id": "2026-0142"},
                         broker.dpop,
-                        evidence=evidence,
+                        proof=proof,
                     ).status_code
                 )
             )
@@ -309,31 +313,33 @@ def test_concurrent_same_evidence(grant: Any, broker: Broker, cfg: Settings) -> 
         ]
         return list(await asyncio.gather(*attempts))
 
-    statuses = asyncio.run(all())
+    statuses = asyncio.run(run_all())
     assert statuses.count(200) == 1
     assert statuses.count(401) == 5
 
 
 def test_forged_token_signature(grant: Any, broker: Broker, cfg: Settings) -> None:
     token = broker.delegated(grant().subject_token, "case:read")
-    head, content, signature = token.value.split(".")
-    forged = f"{head}.{content}.{signature[:-6]}AAAAAA"
+    header, content, signature = token.value.split(".")
+    forged = f"{header}.{content}.{signature[:-6]}AAAAAA"
     reply = call(cfg, forged, "read_case", {"case_id": "2026-0142"}, broker.dpop)
     assert reply.status_code == 401
-    assert "token ongeldig" in reply.headers["www-authenticate"]
+    assert "invalid token" in reply.headers["www-authenticate"]
 
 
-def test_real_same_second(grant: Any, broker: Broker, cfg: Settings) -> None:
-    """Registratie en uitgifte vallen aantoonbaar in dezelfde seconde; het token wordt geweigerd."""
+def test_token_issued_in_the_second_of_registration_denied(
+    grant: Any, broker: Broker, cfg: Settings
+) -> None:
+    """Registration and issuance demonstrably fall in the same second; the token is refused."""
     for _ in range(6):
         session = grant(wait=False)
         token = broker.delegated(session.subject_token, "case:read")
         if read(token.value)["iat"] == math.floor(session.delegation["granted_at"]):
             reply = call(cfg, token, "read_case", {"case_id": "2026-0142"}, broker.dpop)
-            assert tool_error(reply) == "delegation_still_not_valid"
+            assert tool_error(reply) == "delegation_not_yet_valid"
             return
         session.workstation.revoke(session.delegation["id"])
-    pytest.fail("in zes pogingen geen uitgifte in dezelfde seconde als de registratie")
+    pytest.fail("no token issued in the same second as the registration in six attempts")
 
 
 def test_malformed_request_without_token(cfg: Settings) -> None:
@@ -352,7 +358,7 @@ def _audit(cfg: Settings) -> list[dict[str, Any]]:
 def test_admin_denials_remain_in_the_audit(
     grant: Any, cfg: Settings, lab_secrets: LabSecrets
 ) -> None:
-    """Bram trekt het mandaat van Sanne in: 404, en de weigering staat met zijn naam in de audit."""
+    """Bram tries to revoke Sanne's delegation: 404, and the audit has the denial with his name."""
     sanne = grant()
     bram = Workstation(cfg, "bram", lab_secrets.password("bram"))
     bram.login("2026-0142")

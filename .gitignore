@@ -9,7 +9,7 @@ __pycache__/
 dist/
 build/
 
-# Lokale geheimen en runtime-data: nooit committen
+# Local secrets and runtime data: never commit
 .env
 .secrets/
 *.pem
@@ -27,6 +27,6 @@ data/
 # OS
 .DS_Store
 
-# Meting: slot van het kostenregister
+# Measurement: lock of the cost ledger
 docs/meting/*.lock
 docs/measurement/*.jsonl

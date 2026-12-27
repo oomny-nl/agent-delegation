@@ -1,4 +1,4 @@
-# Demo-opname met VHS (https://github.com/charmbracelet/vhs). Maak opnieuw met: make recording
+# Demo recording with VHS (https://github.com/charmbracelet/vhs). Record again with: make recording
 Output docs/beeld/demo.mp4
 
 Require docker

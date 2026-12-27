@@ -1,4 +1,4 @@
-"""Levenscyclus van het mandaat: intrekken, vervangen, binding aan iat, noodstop, offboarding."""
+"""Life cycle of the delegation: revoke, replace, binding to iat, kill switch, offboarding."""
 
 from __future__ import annotations
 
@@ -40,34 +40,36 @@ def test_old_subject_token_after_revocation_denied_by_keycloak(grant: Any, broke
     assert error.value.status == 400
 
 
-def test_change_trial(grant: Any, broker: Broker, cfg: Settings) -> None:
-    """Token uit mandaat A (0142); A ingetrokken, B (0143) actief: token A blijft geweigerd."""
+def test_token_of_replaced_delegation_denied(grant: Any, broker: Broker, cfg: Settings) -> None:
+    """Token from delegation A (0142); A revoked, B (0143) active: token A is still refused."""
     a = grant("sanne", "2026-0142")
     token_a = broker.delegated(a.subject_token, "case:read")
     a.workstation.revoke(a.delegation["id"])
-    time.sleep(1.1)  # zodat B in een latere seconde valt dan token A; dezelfde seconde: unittest
+    time.sleep(1.1)  # so that B falls in a later second than token A; same second: unit test
     grant("sanne", "2026-0143")
     reply = call(cfg, token_a, "read_case", {"case_id": "2026-0143"}, broker.dpop)
-    assert tool_error(reply) == "token_out_earlier_delegation"
+    assert tool_error(reply) == "token_from_earlier_delegation"
 
 
-def test_token_out_same_second_as_registration(grant: Any, broker: Broker, cfg: Settings) -> None:
+def test_token_from_the_same_second_as_registration(
+    grant: Any, broker: Broker, cfg: Settings
+) -> None:
     session = grant(wait=False)
     token = broker.delegated(session.subject_token, "case:read")
-    assert time.time() < session.delegation["valid_from"], "test te traag voor deze proef"
+    assert time.time() < session.delegation["valid_from"], "test too slow for this check"
     reply = call(cfg, token, "read_case", {"case_id": "2026-0142"}, broker.dpop)
-    assert tool_error(reply) == "delegation_still_not_valid"
+    assert tool_error(reply) == "delegation_not_yet_valid"
 
 
-def test_second_delegation_out_same_session(grant: Any) -> None:
+def test_second_delegation_from_the_same_session(grant: Any) -> None:
     session = grant()
-    with pytest.raises(WorkstationError, match="sessie"):
-        session.workstation.register_item_delegation()
+    with pytest.raises(WorkstationError, match="session"):
+        session.workstation.register_delegation()
 
 
 @pytest.fixture
 def agent_client(admin: httpx2.Client, cfg: Settings) -> Iterator[dict[str, Any]]:
-    """De agentclient; wordt na de test altijd weer ingeschakeld."""
+    """The agent client; always enabled again after the test."""
     path = f"/{cfg.realm}/clients"
     client = admin.get(path, params={"clientId": cfg.agent_id}).json()[0]
     yield client
@@ -104,7 +106,7 @@ def test_offboarding_caseworker(
         admin.put(path, json={**user, "enabled": True})
 
 
-def _auditlog(cfg: Settings) -> list[dict[str, Any]]:
+def _audit_log(cfg: Settings) -> list[dict[str, Any]]:
     db = sqlite3.connect(f"file:{cfg.db_path}?mode=ro", uri=True)
     db.row_factory = sqlite3.Row
     return [
@@ -118,8 +120,8 @@ def _auditlog(cfg: Settings) -> list[dict[str, Any]]:
     ]
 
 
-def test_audit_chain_intact_with_the_own_actions(grant: Any, broker: Broker, cfg: Settings) -> None:
-    """Registratie, toolactie en een geweigerd beheerverzoek staan in de keten; die is intact."""
+def test_audit_chain_intact_with_own_actions(grant: Any, broker: Broker, cfg: Settings) -> None:
+    """Registration, tool action and a denied management request are in the intact chain."""
     session = grant()
     token = broker.delegated(session.subject_token, "case:read")
     reply = call(cfg, token, "read_case", {"case_id": "2026-0142"}, broker.dpop)
@@ -130,7 +132,7 @@ def test_audit_chain_intact_with_the_own_actions(grant: Any, broker: Broker, cfg
         timeout=10,
     )
     assert second.status_code == 409, second.text
-    records = _auditlog(cfg)
+    records = _audit_log(cfg)
     assert verify_against_anchor(records, read_anchor(cfg.anchor_path)) == (True, "intact")
     delegation = session.delegation["id"]
     start = next(
@@ -148,7 +150,7 @@ def test_audit_chain_intact_with_the_own_actions(grant: Any, broker: Broker, cfg
     assert any(
         r.get("layer") == "api-admin"
         and r["decision"] == "denied"
-        and r.get("tool") == "mandaat verlenen"
+        and r.get("tool") == "grant delegation"
         and r.get("caseworker") == action[0]["caseworker"]
         for r in after
     )
@@ -157,7 +159,7 @@ def test_audit_chain_intact_with_the_own_actions(grant: Any, broker: Broker, cfg
 def test_keycloak_logs_denied_exchanges(
     admin: httpx2.Client, cfg: Settings, grant: Any, broker: Broker
 ) -> None:
-    """De geweigerde besluit-exchange staat in de Keycloak-events: agent, medewerker, sessie."""
+    """The denied decision exchange is in the Keycloak events: agent, caseworker, session."""
     session = grant()
     with pytest.raises(DelegationDenied):
         broker.delegated(session.subject_token, "decision:make")
@@ -167,7 +169,7 @@ def test_keycloak_logs_denied_exchanges(
         params={"type": "TOKEN_EXCHANGE_ERROR", "user": claims["sub"], "max": 100},
     ).json()
     own = [e for e in events if e.get("sessionId") == claims["sid"]]
-    assert own, "geweigerde besluit-exchange ontbreekt in de Keycloak-events"
+    assert own, "denied decision exchange is missing from the Keycloak events"
     details = own[0]["details"]
     assert "decision:make" in details["reason"]
     assert details["actor"] == cfg.agent_id

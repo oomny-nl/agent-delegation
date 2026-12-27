@@ -1,4 +1,4 @@
-"""De LLM-route: echte toolschema's gaan naar een OpenAI-compatibele endpoint (nagebootst)."""
+"""The LLM route: real tool schemas go to an OpenAI-compatible endpoint (simulated)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "read_case",
-            "description": "Lees een dossier.",
+            "description": "Read a case.",
             "parameters": {
                 "type": "object",
                 "properties": {"case_id": {"type": "string"}},
@@ -81,7 +81,7 @@ def model(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     thread.start()
     monkeypatch.delenv("AZURE_OPENAI_ENDPOINT", raising=False)
     monkeypatch.setenv("OPENAI_BASE_URL", f"http://127.0.0.1:{server.server_port}/v1")
-    monkeypatch.setenv("OPENAI_API_KEY", "fake-key-only-before-test")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-key-only-for-tests")
     monkeypatch.setenv("OPENAI_MODEL", "fake-model")
     yield "ok"
     server.shutdown()
@@ -96,22 +96,22 @@ def test_llm_planner_sends_real_schemas_and_reads_tool_calls(model: str) -> None
     assert request["model"] == "fake-model"
     assert request["tools"][0]["function"]["parameters"]["required"] == ["case_id"]
     assert request["messages"][0]["role"] == "system"
-    assert "temperature" not in request  # redeneermodellen weigeren een afwijkende waarde
+    assert "temperature" not in request  # reasoning models refuse a deviating value
 
 
 def test_llm_planner_with_own_system_prompt(model: str) -> None:
     RECEIVED.clear()
-    llm_planner(TOOLS, "Eigen systeemprompt.")([HumanMessage("Vat dossier 2026-0142 samen.")])
-    assert RECEIVED[0]["messages"][0]["content"] == "Eigen systeemprompt."
+    llm_planner(TOOLS, "Custom system prompt.")([HumanMessage("Vat dossier 2026-0142 samen.")])
+    assert RECEIVED[0]["messages"][0]["content"] == "Custom system prompt."
 
 
-def test_llm_model_handles_empty_environment_variables_as_not_assigned(
+def test_llm_model_treats_empty_environment_variables_as_unset(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Compose geeft niet-ingevulde variabelen leeg door; dan gelden de standaardwaarden."""
+    """Compose passes variables left blank as empty strings; then the defaults apply."""
     for name in LLM_ENVIRONMENT:
         monkeypatch.setenv(name, "")
-    monkeypatch.setenv("OPENAI_API_KEY", "fake-key-only-before-test")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-key-only-for-tests")
     model = llm_model()
     assert type(model).__name__ == "ChatOpenAI"
     assert model.model_name == "gpt-5-mini"
@@ -123,7 +123,7 @@ def test_llm_model_chooses_azure_with_endpoint(monkeypatch: pytest.MonkeyPatch) 
         monkeypatch.setenv(name, "")
     monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://example.openai.azure.com")
     monkeypatch.setenv("AZURE_OPENAI_DEPLOYMENT", "assistant")
-    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "fake-key-only-before-test")
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "fake-key-only-for-tests")
     monkeypatch.setenv("OPENAI_API_VERSION", "2024-10-21")
     model = llm_model()
     assert type(model).__name__ == "AzureChatOpenAI"

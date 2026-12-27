@@ -1,17 +1,17 @@
-# Entra Agent ID-variant van de dossierassistent.
+# Entra Agent ID variant of the case assistant.
 #
-# CI draait `terraform fmt -check` en `terraform validate`. Op 19-10-2026 eenmalig uitgerold in een
-# lab-tenant, end-to-end gemeten en met `terraform destroy` opgeruimd; route, rechten en uitkomst
-# staan in de README onder "Keycloak en Entra naast elkaar".
-# Graph-endpoints volgen learn.microsoft.com/entra/agent-id en de Graph v1.0-referentie
-# (geraadpleegd 18-10-2026).
+# CI runs `terraform fmt -check` and `terraform validate`. Deployed once to a lab tenant on
+# 19 October 2026, measured end to end and removed with `terraform destroy`; route, permissions and
+# outcome are in the README under "Keycloak and Entra side by side".
+# The Graph endpoints follow learn.microsoft.com/entra/agent-id and the Graph v1.0 reference
+# (consulted on 18 October 2026).
 #
-# Opbouw, gelijk aan de Keycloak-variant:
-# - de agent heeft een eigen identiteit (agent identity uit een blueprint, met sponsor en eigenaar);
-# - geen geheim: de blueprint authenticeert met een user-assigned managed identity als federated
+# Structure, the same as in the Keycloak variant:
+# - the agent has its own identity (agent identity from a blueprint, with a sponsor and an owner);
+# - no secret: the blueprint authenticates with a user-assigned managed identity as federated
 #   identity credential;
-# - de dossier-API publiceert alleen de scopes die de agent mag krijgen; `besluit.nemen` bestaat
-#   wel voor medewerkers, maar wordt nooit aan de agent toegekend.
+# - the case API publishes delegated scopes; `besluit.nemen` (record a decision) exists for
+#   caseworkers but is never granted to the agent.
 
 locals {
   graph = "https://graph.microsoft.com/v1.0"
@@ -35,7 +35,7 @@ resource "azapi_resource" "identiteit" {
   }
 }
 
-# De beschermde dossier-API met gedelegeerde scopes.
+# The protected case API with delegated scopes.
 resource "random_uuid" "scope" {
   for_each = toset(["dossier.lezen", "notitie.schrijven", "besluit.nemen"])
 }
@@ -58,8 +58,8 @@ resource "msgraph_resource" "dossier_api" {
         }
       ]
     }
-    # Zonder deze optionele claims zet Entra geen facetclaims in het token van de agent, en kan de
-    # API een agenttoken niet van een gewoon gebruikerstoken onderscheiden.
+    # Without these optional claims Entra puts no facet claims in the agent's token, and the API
+    # cannot tell an agent token from a plain user token.
     optionalClaims = {
       accessToken = [
         { name = "xms_act_fct" },
@@ -71,9 +71,9 @@ resource "msgraph_resource" "dossier_api" {
   response_export_values = {
     app_id = "appId"
   }
-  # Graph bewaart de scopes in omgekeerde volgorde en houdt die vast, ook na een PATCH (gemeten
-  # 19-10-2026). Zonder deze regel toont elk plan een wijziging. Scopes aanpassen kan daarom
-  # alleen met `terraform apply -replace=msgraph_resource.dossier_api`.
+  # Graph stores the scopes in reverse order and keeps that order, also after a PATCH (measured on
+  # 19 October 2026). Without this rule every plan shows a change. Changing scopes therefore
+  # requires `terraform apply -replace=msgraph_resource.dossier_api`.
   lifecycle {
     ignore_changes = [body.api.oauth2PermissionScopes]
   }
@@ -93,7 +93,7 @@ resource "msgraph_resource" "dossier_api_principal" {
   }
 }
 
-# Blueprint: het sjabloon waaruit agent identities ontstaan, met sponsor en eigenaar.
+# Blueprint: the template agent identities are created from, with a sponsor and an owner.
 resource "msgraph_resource" "blueprint" {
   url = "applications/microsoft.graph.agentIdentityBlueprint"
   body = {
@@ -106,8 +106,8 @@ resource "msgraph_resource" "blueprint" {
   }
 }
 
-# De werkplek vraagt voor de medewerker een token met de blueprint als audience (Tc); de agent
-# wisselt dat in stap 3 in. Daarvoor publiceert de blueprint een identifier-URI en een scope.
+# The workstation requests a token for the caseworker with the blueprint as audience (Tc); the agent
+# exchanges it in step 3. For that the blueprint publishes an identifier URI and a scope.
 resource "random_uuid" "toegang_agent" {}
 
 resource "msgraph_update_resource" "blueprint_api" {
@@ -129,7 +129,7 @@ resource "msgraph_update_resource" "blueprint_api" {
   }
 }
 
-# Geen geheim: de managed identity is de enige credential van de blueprint.
+# No secret: the managed identity is the only credential of the blueprint.
 resource "msgraph_resource" "blueprint_fic" {
   url = "applications/${msgraph_resource.blueprint.id}/federatedIdentityCredentials"
   body = {
@@ -147,7 +147,7 @@ resource "msgraph_resource" "blueprint_principal" {
   }
 }
 
-# De agent zelf: een eigen identiteit per agent, met dezelfde sponsor.
+# The agent itself: one identity per agent, with the same sponsor.
 resource "msgraph_resource" "agent" {
   url = "servicePrincipals/microsoft.graph.agentIdentity"
   body = {
@@ -158,7 +158,7 @@ resource "msgraph_resource" "agent" {
   depends_on = [msgraph_resource.blueprint_principal]
 }
 
-# Beheerdersconsent voor precies twee scopes. `besluit.nemen` ontbreekt bewust.
+# Admin consent for exactly two scopes. `besluit.nemen` is left out on purpose.
 resource "msgraph_resource" "toestemming" {
   url = "oauth2PermissionGrants"
   body = {

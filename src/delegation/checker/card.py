@@ -1,4 +1,4 @@
-"""Agent Card van de beleidstoetser (A2A 1.0) en de afspraken die beide agents delen."""
+"""Agent Card of the policy checker (A2A 1.0) and what both agents agreed on."""
 
 from __future__ import annotations
 
@@ -20,17 +20,17 @@ from a2a.utils.constants import PROTOCOL_VERSION_1_0, TransportProtocol
 from delegation.config import Settings
 
 CHECK_SCOPE = "policy:check"
-# A2A 1.0 §7.6 laat een credential in het bericht alleen toe na een afspraak, zoals een extensie,
-# en raadt aan het te binden aan de agent die het gebruikt. Dit subject token is van de medewerker
-# en heeft `aud` en `may_act` van de beleidstoetser: alleen hij kan het bij Keycloak inwisselen.
+# A2A 1.0 §7.6 allows a credential in the message only after an agreement, such as an extension, and
+# advises binding it to the agent that uses it. This subject token is the caseworker's and has `aud`
+# and `may_act` of the policy checker: only the checker can exchange it at Keycloak.
 SUBJECT_TOKEN_EXTENSION = "https://github.com/oomny-nl/agent-delegation#subject-token"  # noqa: S105
 
 
 def agent_card(cfg: Settings) -> AgentCard:
-    """De Agent Card: één skill, één endpoint, en alleen `Authorization: DPoP`."""
+    """The Agent Card: one skill, one endpoint, and only `Authorization: DPoP`."""
     return AgentCard(
-        name="Beleidstoetser gemeente Lindevoort (fictief)",
-        description="Leest één dossier en noemt de stukken die volgens het beleid ontbreken.",
+        name="Policy checker of the municipality of Lindevoort (fictional)",
+        description="Reads one case and lists the documents that are missing under the policy.",
         version=version("agent-delegation"),
         supported_interfaces=[
             AgentInterface(
@@ -56,8 +56,8 @@ def agent_card(cfg: Settings) -> AgentCard:
         skills=[
             AgentSkill(
                 id="policy-check",
-                name="Beleidstoets",
-                description="Vergelijkt de stukken in een dossier met de (fictieve) beleidsregel.",
+                name="Policy check",
+                description="Compares the documents in a case with the (fictional) policy rule.",
                 tags=["read-only"],
             )
         ],

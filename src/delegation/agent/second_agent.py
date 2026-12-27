@@ -1,15 +1,15 @@
-"""De dossierassistent schakelt de beleidstoetser in, via A2A 1.0 (`a2a-sdk`).
+"""The case assistant calls in the policy checker, over A2A 1.0 (`a2a-sdk`).
 
-Elke stap heeft een eigen token van 60 seconden met één ontvanger:
+Every step has its own 60-second token with one receiver:
 
-1. Aanmelden bij de dossier-API (`hand_over_case`, scope `case:handover`). De API weigert dat als de
-   medewerker doorgeven niet heeft toegestaan, en onthoudt wie aan wie doorgaf.
-2. De A2A-aanroep zelf: een token met alleen de beleidstoetser in `aud` en de scope `policy:check`.
-3. Lezen doet de beleidstoetser met een eigen token. Daarvoor reist het subject token mee dat de
-   medewerker voor hém goedkeurde; de assistent kan het niet inwisselen.
+1. Register with the case API (`hand_over_case`, scope `case:handover`). The API refuses that if the
+   caseworker has not permitted a handover, and records who handed over to whom.
+2. The A2A call itself: a token with only the policy checker in `aud` and the scope `policy:check`.
+3. The policy checker reads with a token of its own. For that, the subject token the caseworker
+   consented to for the checker travels along; the assistant cannot exchange it.
 
-Het token van de assistent doorgeven heeft geen zin: het is gebonden aan zijn DPoP-sleutel, en
-Keycloak 26.8.3 weigert een gedelegeerd token als invoer voor een nieuwe exchange.
+Passing on the assistant's own token is pointless: it is bound to the assistant's DPoP key, and
+Keycloak 26.8.3 refuses a delegated token as input for a new exchange.
 """
 
 from __future__ import annotations
@@ -35,10 +35,10 @@ from delegation.config import Settings
 
 
 class CallAuth(httpx2.Auth):
-    """Zet het token en een DPoP-bewijs op de ene aanroep van de tweede agent.
+    """Puts the token and a DPoP proof on the one call to the second agent.
 
-    De Agent Card is openbaar en krijgt geen token mee. Het token gaat alleen naar `url`, ook als
-    een kaart iets anders zou zeggen.
+    The Agent Card is public and gets no token. The token only goes to `url`, even if a card says
+    something else.
     """
 
     def __init__(self, broker: Broker, token: DelegatedToken, url: str) -> None:
@@ -48,48 +48,48 @@ class CallAuth(httpx2.Auth):
         self.denial: str | None = None
 
     def auth_flow(self, request: httpx2.Request) -> Generator[httpx2.Request, httpx2.Response]:
-        """Voeg token en bewijs toe als dit het A2A-endpoint is."""
+        """Add token and proof if this is the A2A endpoint."""
         if request.method == "POST" and str(request.url) == self.url:
             value = self.token.value
             request.headers["Authorization"] = f"DPoP {value}"
-            request.headers["DPoP"] = self.broker.dpop.evidence("POST", self.url, value)
+            request.headers["DPoP"] = self.broker.dpop.proof("POST", self.url, value)
         reply = yield request
         if reply.status_code in (401, 403):
             self.denial = reply.headers.get("www-authenticate", "")
 
 
-def _list_of(value: Any, kind: type) -> bool:
+def _is_list_of(value: Any, kind: type) -> bool:
     return isinstance(value, list) and all(isinstance(v, kind) for v in value)
 
 
 def _outcome(reply: StreamResponse | None) -> dict[str, Any]:
-    """De uitkomst uit het A2A-antwoord.
+    """The outcome from the A2A reply.
 
-    De tweede agent is niet vertrouwd: een antwoord met een andere vorm is een fout.
+    The second agent is not trusted: a reply with another shape is an error.
     """
     if reply is None or not reply.HasField("message"):
-        return {"error": "antwoord van de beleidstoetser zonder bericht"}
+        return {"error": "policy checker reply without a message"}
     data = next(iter(get_data_parts(reply.message.parts)), None)
-    if not isinstance(data, dict) or not _list_of(data.get("steps", []), dict):
-        return {"error": "antwoord van de beleidstoetser heeft een onbekende vorm"}
-    if "error" not in data and not _list_of(data.get("missing"), str):
-        return {"error": "antwoord van de beleidstoetser zonder lijst van ontbrekende stukken"}
+    if not isinstance(data, dict) or not _is_list_of(data.get("steps", []), dict):
+        return {"error": "policy checker reply has an unknown shape"}
+    if "error" not in data and not _is_list_of(data.get("missing"), str):
+        return {"error": "policy checker reply without a list of missing documents"}
     return data
 
 
 async def send_check(
     cfg: Settings, auth: CallAuth, case_id: str, subject_token: str
 ) -> dict[str, Any]:
-    """Vraag de beleidstoetser via A2A om één dossier te toetsen.
+    """Ask the policy checker over A2A to check one case.
 
     Args:
-        cfg: Instellingen; `checker_url` is het enige toegestane endpoint.
-        auth: Het token voor deze ene aanroep.
-        case_id: Dossiernummer.
-        subject_token: Token van de medewerker met `may_act` voor de beleidstoetser.
+        cfg: Settings; `checker_url` is the only allowed endpoint.
+        auth: The token for this one call.
+        case_id: Case number.
+        subject_token: Token of the caseworker with `may_act` for the policy checker.
 
     Returns:
-        De uitkomst van de toets, of `error` met de reden.
+        The outcome of the check, or `error` with the reason.
     """
     part = urlsplit(cfg.checker_url)
     message = new_data_message({"case_id": case_id}, role=Role.ROLE_USER)
@@ -105,7 +105,7 @@ async def send_check(
         async with httpx2.AsyncClient(auth=auth, timeout=60) as http:
             card = await A2ACardResolver(http, f"{part.scheme}://{part.netloc}").get_agent_card()
             if {i.url for i in card.supported_interfaces} != {cfg.checker_url}:
-                return {"error": "Agent Card noemt een ander endpoint dan afgesproken"}
+                return {"error": "Agent Card names an endpoint other than the agreed one"}
             client = ClientFactory(ClientConfig(streaming=False, httpx_client=http)).create(card)
             async for event in client.send_message(
                 SendMessageRequest(message=message), context=context
@@ -113,22 +113,22 @@ async def send_check(
                 reply = event
     except A2AError as error:
         if auth.denial is None:
-            return {"error": f"ERROR bij de beleidstoetser (geen weigering): {error}"}
+            return {"error": f"ERROR at the policy checker (not a denial): {error}"}
         found = re.search(r'error_description="([^"]*)"', auth.denial)
-        return {"error": f"DENIED door de beleidstoetser: {found.group(1) if found else ''}"}
+        return {"error": f"DENIED by the policy checker: {found.group(1) if found else ''}"}
     return _outcome(reply)
 
 
 def policy_checker_tool(cfg: Settings, subject_token: str | None) -> AgentTool:
-    """Maak de tool `ask_policy_checker` voor de assistent.
+    """Create the tool `ask_policy_checker` for the assistant.
 
     Args:
-        cfg: Instellingen.
-        subject_token: Token van de medewerker voor de beleidstoetser, of None als zij doorgeven
-            niet heeft toegestaan. De assistent mag het dan vragen; de dossier-API weigert.
+        cfg: Settings.
+        subject_token: Token of the caseworker for the policy checker, or None if she did not permit
+            a handover. The assistant may then ask; the case API refuses.
 
     Returns:
-        De tool; het model ziet alleen het dossiernummer en de uitkomst, nooit een token.
+        The tool; the model only sees the case number and the outcome, never a token.
     """
 
     async def ask(tools: ToolClient, arguments: dict[str, Any]) -> tuple[bool, str]:
@@ -137,12 +137,12 @@ def policy_checker_tool(cfg: Settings, subject_token: str | None) -> AgentTool:
         if handed.status == "error":
             return False, str(handed.content)
         if subject_token is None:
-            return False, "geen toestemming van de medewerker voor de beleidstoetser"
+            return False, "no permission from the caseworker for the policy checker"
         try:
             token = tools.broker.delegated(tools.subject_token, CHECK_SCOPE, cfg.checker_id)
         except DelegationDenied as error:
             tools.observer({"kind": "keycloak_denies", "scope": CHECK_SCOPE, "error": str(error)})
-            return False, f"DENIED door Keycloak: {error}"
+            return False, f"DENIED by Keycloak: {error}"
         tools.observer({"kind": "token", "scope": token.scope, "jti": token.jti})
         auth = CallAuth(tools.broker, token, cfg.checker_url)
         outcome = await send_check(cfg, auth, case_id, subject_token)

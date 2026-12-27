@@ -1,39 +1,39 @@
 variable "tenant_id" {
-  description = "Entra-tenant waarin de agent en de dossier-API leven."
+  description = "Entra tenant that holds the agent and the case API."
   type        = string
 }
 
 variable "subscription_id" {
-  description = "Azure-subscription voor de resourcegroep en de managed identity."
+  description = "Azure subscription for the resource group and the managed identity."
   type        = string
 }
 
 variable "locatie" {
-  description = "Azure-regio; standaard West-Europa (Nederland)."
+  description = "Azure region; defaults to West Europe (the Netherlands)."
   type        = string
   default     = "westeurope"
 }
 
 variable "sponsor_object_id" {
-  description = "Object-id van de sponsor: de gebruiker die verantwoordelijk is voor de agent."
+  description = "Object id of the sponsor: the user who is accountable for the agent."
   type        = string
   validation {
     condition     = can(regex("^[0-9a-fA-F-]{36}$", var.sponsor_object_id))
-    error_message = "sponsor_object_id moet de object-id (GUID) van een gebruiker zijn."
+    error_message = "sponsor_object_id must be the object id (GUID) of a user."
   }
 }
 
 variable "eigenaar_object_id" {
-  description = "Object-id van de gebruiker die eigenaar wordt en de blueprint mag beheren."
+  description = "Object id of the user who becomes owner and may manage the blueprint."
   type        = string
   validation {
     condition     = can(regex("^[0-9a-fA-F-]{36}$", var.eigenaar_object_id))
-    error_message = "eigenaar_object_id moet de object-id (GUID) van een gebruiker zijn."
+    error_message = "eigenaar_object_id must be the object id (GUID) of a user."
   }
 }
 
 variable "naam" {
-  description = "Basisnaam voor alle objecten."
+  description = "Base name for all objects."
   type        = string
   default     = "lindevoort-dossierassistent"
 }

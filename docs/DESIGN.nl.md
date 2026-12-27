@@ -57,15 +57,15 @@ meting tegen de draaiende keten herhaalt, op de Keycloak-versie die in `compose.
 | 9 | Sanne logt uit of trekt consent in | Subject token inactief, nieuwe exchange 400; al uitgegeven gedelegeerde tokens blijven actief tot verloop | `test_old_subject_token_after_revocation_denied_by_keycloak` (uitloggen). Consentintrekking en het doorleven van uitgegeven tokens zijn alleen in de spike gemeten; het register weigert die tokens (`test_revocation_invalidates_previously_issued_tokens`) |
 | 10 | Agentclient uitschakelen (noodstop) | Alle uitgegeven gedelegeerde tokens direct inactief; exchange 401 `invalid_client` | `test_emergency_stop` |
 | 11 | Medewerker uitschakelen (offboarding) | Gedelegeerde tokens direct inactief; exchange 400 | `test_offboarding_caseworker` |
-| 12 | FGAP `delegate`-permissie verwijderen | Nieuwe logins zonder `may_act`; een bestaand subject token kan nog ingewisseld worden tot het verloopt of de sessie eindigt | `test_fgap_change_applies_pas_after_new_login`, `test_existing_subject_token_after_fgap_change` |
+| 12 | FGAP `delegate`-permissie verwijderen | Nieuwe logins zonder `may_act`; een bestaand subject token kan nog ingewisseld worden tot het verloopt of de sessie eindigt | `test_fgap_change_applies_only_after_a_new_login`, `test_existing_subject_token_after_fgap_change` |
 | 13 | Standaard exchange zonder actortoken, met een `may_act`-token | 400 "Subject token with a delegation claim is not allowed for standard token exchange" | `test_exchange_without_actor_token` |
 | 14 | De agent wisselt zijn eigen gedelegeerde token opnieuw in | 400 "Invalid may_act claim in the subject_token" | `test_agent_chain_denied` |
 | 15 | Mapper van `task` naar een topniveau-claim in Sannes token | `task: "2026-0142"` in haar token; niet in het gedelegeerde token | `test_subject_token_has_may_act_and_only_the_agent_as_audience`, `test_delegated_token_is_narrow_short_and_bound` |
 | 16 | Audience-mapper met `included.custom.audience` = `http://case-mcp:8000/mcp` | `aud` bevat de canonieke resource-URI | `test_delegated_token_is_narrow_short_and_bound` |
-| 17 | `resource`-parameter (RFC 8707) bij de exchange, ook met een vreemde waarde | Bij de geteste exchange genegeerd. `audience` met een URL die geen client is: 400 "Audience not found" | `test_foreign_resource_parameter_becomes_ignored` |
+| 17 | `resource`-parameter (RFC 8707) bij de exchange, ook met een vreemde waarde | Bij de geteste exchange genegeerd. `audience` met een URL die geen client is: 400 "Audience not found" | `test_foreign_resource_parameter_is_ignored` |
 | 18 | Introspectie door een client die niet in `aud` staat | `active: false` (de introspectie-audiencecheck van Keycloak). Daarom heet de resource-client exact `http://case-mcp:8000/mcp`, zodat `aud` en introspectie beide kloppen | `test_introspection_by_client_outside_audience` |
 | 19 | DPoP (RFC 9449): actortoken en exchange met DPoP-bewijs van de agentsleutel | Actortoken en gedelegeerd token krijgen `cnf.jkt` van de agentsleutel, `token_type` DPoP; introspectie geeft `active: true` met `cnf` | `test_delegated_token_is_narrow_short_and_bound`, `test_stolen_token_without_dpop_key` |
-| 20 | Exchange met een DPoP-gebonden actortoken maar zonder DPoP-bewijs | 400 "DPoP proof is missing" | `test_exchange_without_dpop_evidence_denied` |
+| 20 | Exchange met een DPoP-gebonden actortoken maar zonder DPoP-bewijs | 400 "DPoP proof is missing" | `test_exchange_without_dpop_proof_denied` |
 | 21 | Login met `delegation:manage`, daarna refresh met een kleinere scopeset zonder die scope | Beheertoken: `aud` = resource en `case_assistant`, scope `delegation:manage`; subject token na refresh: `aud` = `case_assistant`, geen `delegation:manage`, wel `may_act` en `task` | `test_management_token_without_delegation`, `test_subject_token_has_may_act_and_only_the_agent_as_audience` |
 
 De spike gebruikte client secrets en een admin-endpoint voor consentintrekking. De integratietests
@@ -239,7 +239,7 @@ heeft secondenresolutie; doordat de grens een volle seconde ná de registratie l
 uit dezelfde seconde als de registratie altijd buiten mandaat B. Gedelegeerde tokens van mandaat A
 zijn dus onbruikbaar onder B, en nieuwe tokens op basis van A kunnen niet meer ontstaan omdat de
 sessie van A is beëindigd. Gevolg: een nieuw mandaat wordt pas na twee tot drie seconden bruikbaar.
-Tot dan weigert de API een toolactie met een MCP-toolfout met reden `delegation_still_not_valid`; de
+Tot dan weigert de API een toolactie met een MCP-toolfout met reden `delegation_not_yet_valid`; de
 werkplek in de demo wacht tot `valid_from` voordat de agent begint.
 
 Toelatingsmoment: controle van het actieve mandaat (status, `valid_from`, dossier) en de reservering

@@ -1,4 +1,4 @@
-"""Instellingen uit de omgeving, gedeeld door API, agent, werkplek en bootstrap."""
+"""Settings from the environment, shared by the API, agents, workstation and bootstrap."""
 
 from __future__ import annotations
 
@@ -13,22 +13,22 @@ def _env(name: str, default: str) -> str:
 
 @dataclass(frozen=True)
 class Settings:
-    """Configuratie van de demo-keten.
+    """Configuration of the demo stack.
 
     Attributes:
-        keycloak_url: Basis-URL van Keycloak zoals de containers hem bereiken.
-        realm: Naam van de realm.
-        resource_url: Canonieke URI van de MCP-server; ook de clientId van de resource in Keycloak.
-        lab_secrets_dir: Map met lokaal gegenereerde sleutels en wachtwoorden (nooit in git).
-        db_path: SQLite-bestand van de API (mandaten, eenmalig gebruik, audit).
-        anchor_path: Apart bestand (eigen volume) met de ketenkop van het auditlog per record.
-        max_skew: Maximale klokafwijking in seconden tussen Keycloak en API.
-        agent_id: clientId van de agent.
-        workstation_id: clientId van de werkplek van de medewerker.
-        redirect_uri: Redirect-URI van de werkplek.
-        checker_id: clientId van de tweede agent (de beleidstoetser); ook de audience van tokens
-            voor zijn A2A-endpoint.
-        checker_url: URL van het A2A-endpoint van de tweede agent.
+        keycloak_url: Base URL of Keycloak as the containers reach it.
+        realm: Name of the realm.
+        resource_url: Canonical URI of the MCP server; also the resource clientId in Keycloak.
+        lab_secrets_dir: Directory with locally generated keys and passwords (never in git).
+        db_path: SQLite file of the API (delegations, single use, audit).
+        anchor_path: File on its own volume with the chain head of the audit log per record.
+        max_skew: Maximum clock skew in seconds between Keycloak and the API.
+        agent_id: clientId of the agent.
+        workstation_id: clientId of the caseworker's workstation.
+        redirect_uri: Redirect URI of the workstation.
+        checker_id: clientId of the second agent (the policy checker); also the audience of tokens
+            for its A2A endpoint.
+        checker_url: URL of the second agent's A2A endpoint.
     """
 
     keycloak_url: str
@@ -46,17 +46,17 @@ class Settings:
 
     @property
     def issuer(self) -> str:
-        """Issuer van de realm (Keycloak bepaalt hem uit de host waarmee hij bereikt wordt)."""
+        """Issuer of the realm (Keycloak derives it from the host it is reached at)."""
         return f"{self.keycloak_url}/realms/{self.realm}"
 
     @property
     def oidc(self) -> str:
-        """Basis van de OpenID Connect-endpoints van de realm."""
+        """Base of the realm's OpenID Connect endpoints."""
         return f"{self.issuer}/protocol/openid-connect"
 
     @classmethod
     def from_environment(cls) -> Settings:
-        """Lees de instellingen uit de omgeving; standaardwaarden horen bij de compose-keten."""
+        """Read the settings from the environment; the defaults match the Compose stack."""
         return cls(
             keycloak_url=_env("KEYCLOAK_URL", "http://keycloak:8080").rstrip("/"),
             realm=_env("REALM", "lindevoort"),

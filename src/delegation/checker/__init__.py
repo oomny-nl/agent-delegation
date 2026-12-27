@@ -1,1 +1,1 @@
-"""De beleidstoetser: een tweede agent met een eigen identiteit, bereikbaar via A2A."""
+"""The policy checker: a second agent with its own identity, reachable over A2A."""

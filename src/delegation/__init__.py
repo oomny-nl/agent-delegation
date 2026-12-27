@@ -1,1 +1,1 @@
-"""Agent-mandaat: AI-agent met eigen identiteit en gedelegeerd mandaat."""
+"""Agent delegation: an AI agent with its own identity and a delegation from a caseworker."""

@@ -1,4 +1,4 @@
-"""Agentkant zonder keten: discovery, werkplek-login en het onderscheid weigering of fout."""
+"""Agent side without the stack: discovery, workstation sign-in and denial versus error."""
 
 from __future__ import annotations
 
@@ -20,12 +20,12 @@ from delegation.config import Settings
 from delegation.dpop import DPoPKey
 from delegation.workstation.session import Workstation, WorkstationError
 
-CONFIG_VALUE = Settings(
+CONFIG = Settings(
     keycloak_url="http://keycloak:8080",
     realm="lindevoort",
     resource_url="http://case-mcp:8000/mcp",
-    lab_secrets_dir=Path("/onbestaand"),
-    db_path=Path("/onbestaand/db"),
+    lab_secrets_dir=Path("/nonexistent"),
+    db_path=Path("/nonexistent/db"),
     max_skew=2,
 )
 
@@ -69,65 +69,65 @@ def _metadata(resource: str, issuer: str) -> dict[str, dict[str, Any]]:
     return {
         "http://case-mcp:8000/.well-known/oauth-protected-resource/mcp": {
             "resource": resource,
-            "authorization_servers": [CONFIG_VALUE.issuer],
+            "authorization_servers": [CONFIG.issuer],
             "scopes_supported": ["case:read"],
         },
         "http://keycloak:8080/.well-known/oauth-authorization-server/realms/lindevoort": {
             "issuer": issuer,
-            "token_endpoint": f"{CONFIG_VALUE.oidc}/token",
+            "token_endpoint": f"{CONFIG.oidc}/token",
         },
     }
 
 
 def test_discover(monkeypatch: pytest.MonkeyPatch) -> None:
-    documents = _metadata(CONFIG_VALUE.resource_url, CONFIG_VALUE.issuer)
+    documents = _metadata(CONFIG.resource_url, CONFIG.issuer)
     monkeypatch.setattr(httpx2, "get", lambda url, **_k: _Reply(documents[url]))
-    meta = discover(CONFIG_VALUE.resource_url)
-    assert (meta.issuer, meta.token_endpoint) == (CONFIG_VALUE.issuer, f"{CONFIG_VALUE.oidc}/token")
+    meta = discover(CONFIG.resource_url)
+    assert (meta.issuer, meta.token_endpoint) == (CONFIG.issuer, f"{CONFIG.oidc}/token")
 
 
 @pytest.mark.parametrize(
     ("resource", "issuer", "message"),
     [
-        ("http://elders:8000/mcp", CONFIG_VALUE.issuer, "metadata hoort bij"),
-        (CONFIG_VALUE.resource_url, "http://fake/realms/lindevoort", "wijkt af"),
+        ("http://elsewhere:8000/mcp", CONFIG.issuer, "metadata belongs to"),
+        (CONFIG.resource_url, "http://fake/realms/lindevoort", "differs"),
     ],
 )
-def test_discover_denies_different_metadata(
+def test_discover_rejects_mismatched_metadata(
     monkeypatch: pytest.MonkeyPatch, resource: str, issuer: str, message: str
 ) -> None:
     documents = _metadata(resource, issuer)
     monkeypatch.setattr(httpx2, "get", lambda url, **_k: _Reply(documents[url]))
     with pytest.raises(ValueError, match=message):
-        discover(CONFIG_VALUE.resource_url)
+        discover(CONFIG.resource_url)
 
 
 def _callback(status: int = 302, **params: str) -> httpx2.Response:
-    location = f"{CONFIG_VALUE.redirect_uri}?{urlencode(params)}"
+    location = f"{CONFIG.redirect_uri}?{urlencode(params)}"
     return httpx2.Response(status, headers={"location": location})
 
 
-WORKSTATION = Workstation(CONFIG_VALUE, "sanne", "secret")
+WORKSTATION = Workstation(CONFIG, "sanne", "secret")
 
 
 def test_authorization_code_with_correct_state_and_iss() -> None:
-    reply = _callback(code="abc", state="s1", iss=CONFIG_VALUE.issuer)
+    reply = _callback(code="abc", state="s1", iss=CONFIG.issuer)
     assert WORKSTATION.authorization_code(reply, "s1") == "abc"
 
 
 @pytest.mark.parametrize(
     ("reply", "message"),
     [
-        (_callback(code="abc", state="other", iss=CONFIG_VALUE.issuer), "state"),
-        (_callback(code="abc", iss=CONFIG_VALUE.issuer), "state"),
+        (_callback(code="abc", state="other", iss=CONFIG.issuer), "state"),
+        (_callback(code="abc", iss=CONFIG.issuer), "state"),
         (_callback(code="abc", state="s1", iss="http://fake/realms/lindevoort"), "iss"),
         (_callback(code="abc", state="s1"), "iss"),
-        (_callback(error="access_denied", state="s1", iss=CONFIG_VALUE.issuer), "access_denied"),
-        (_callback(state="s1", iss=CONFIG_VALUE.issuer), "zonder autorisatiecode"),
-        (_callback(200, code="abc", state="s1", iss=CONFIG_VALUE.issuer), "HTTP 200"),
+        (_callback(error="access_denied", state="s1", iss=CONFIG.issuer), "access_denied"),
+        (_callback(state="s1", iss=CONFIG.issuer), "without an authorization code"),
+        (_callback(200, code="abc", state="s1", iss=CONFIG.issuer), "HTTP 200"),
         (
-            httpx2.Response(302, headers={"location": "http://localhost:8765/elders?code=a"}),
-            "geen autorisatiecode",
+            httpx2.Response(302, headers={"location": "http://localhost:8765/elsewhere?code=a"}),
+            "no authorization code",
         ),
     ],
 )
@@ -147,35 +147,35 @@ def test_redirect_loop_stops() -> None:
         headers={"location": "http://keycloak:8080/x"},
         request=httpx2.Request("POST", "http://keycloak:8080/login"),
     )
-    with pytest.raises(WorkstationError, match="doorverwijzingen"):
-        WORKSTATION._to_callback(cast(Any, _Loop()), start)
+    with pytest.raises(WorkstationError, match="redirects"):
+        WORKSTATION._follow_to_callback(cast(Any, _Loop()), start)
 
 
 @pytest.mark.parametrize(
     ("error", "text", "kind"),
     [
-        (False, "Notitie 1 toegevoegd", "result"),
-        (True, "DENIED door de dossier-API: delegation_revoked", "api_denies"),
-        (True, "ERROR bij de dossier-API (geen weigering): timeout", "api_error"),
+        (False, "Note 1 added", "result"),
+        (True, "DENIED by the case API: delegation_revoked", "api_denies"),
+        (True, "ERROR at the case API (not a denial): timeout", "api_error"),
         (True, "Error executing tool read_case: '2026-9999'", "api_error"),
         (
             True,
-            "Error executing tool read_case: DENIED door de dossier-API: x",
+            "Error executing tool read_case: DENIED by the case API: x",
             "api_denies",
         ),
     ],
 )
-def test_denial_and_error_are_different(error: bool, text: str, kind: str) -> None:
+def test_denial_differs_from_error(error: bool, text: str, kind: str) -> None:
     assert _kind(error, text) == kind
 
 
-def test_denial_of_the_tool_itself_via_the_real_sdk() -> None:
-    """De weigering zoals de MCP SDK haar aan de client geeft, met het eigen voorvoegsel."""
-    server = MCPServer("trial")
+def test_denial_by_the_tool_itself_through_the_real_sdk() -> None:
+    """The denial as the MCP SDK hands it to the client, with the SDK's own prefix."""
+    server = MCPServer("test")
 
     @server.tool()
     def read_case(case_id: str) -> str:
-        raise ToolError(f"DENIED door de dossier-API: case_outside_delegation ({case_id})")
+        raise ToolError(f"DENIED by the case API: case_outside_delegation ({case_id})")
 
     async def call() -> tuple[bool, str]:
         async with Client(server) as client:
@@ -188,7 +188,7 @@ def test_denial_of_the_tool_itself_via_the_real_sdk() -> None:
     assert _kind(error, text) == "api_denies"
 
 
-def test_denial_of_one_earlier_request_remains_not_hang() -> None:
+def test_earlier_denial_does_not_linger() -> None:
     key = DPoPKey.new()
 
     class _Broker:
@@ -199,11 +199,9 @@ def test_denial_of_one_earlier_request_remains_not_hang() -> None:
 
     auth = AgentAuth(cast(Any, _Broker()), "subject")
     for status, expected in ((401, 'DPoP error="invalid_token"'), (200, None)):
-        flow = auth.auth_flow(
-            httpx2.Request("POST", CONFIG_VALUE.resource_url, json={"method": "ping"})
-        )
+        flow = auth.auth_flow(httpx2.Request("POST", CONFIG.resource_url, json={"method": "ping"}))
         request = next(flow)
-        head = {"www-authenticate": 'DPoP error="invalid_token"'} if status == 401 else {}
+        headers = {"www-authenticate": 'DPoP error="invalid_token"'} if status == 401 else {}
         with pytest.raises(StopIteration):
-            flow.send(httpx2.Response(status, headers=head, request=request))
+            flow.send(httpx2.Response(status, headers=headers, request=request))
         assert auth.last_denial == expected
