@@ -1,12 +1,11 @@
-"""De beleidstoetser als LangGraph-agent achter een A2A-endpoint.
+"""The policy checker as a LangGraph agent behind an A2A endpoint.
 
-Hij leest het dossier met een eigen token: het subject token van de medewerker met `may_act` voor
-hem, ingewisseld met zijn eigen sleutels. Het token waarmee de assistent aanklopte, gebruikt hij
-nergens anders voor; Keycloak zou de exchange ervan ook weigeren.
+It reads the case with a token of its own: the caseworker's subject token with `may_act` for the
+checker, exchanged with its own keys. It uses the token the assistant called with for nothing else;
+Keycloak would refuse to exchange that one anyway.
 
-De planner is altijd deterministisch en gedraagt zich als een model dat gekaapt kan worden: staat
-er in het dossier een instructie aan de beleidstoetser, dan volgt hij die. De beleidsregels zijn
-verzonnen.
+The planner is always deterministic and behaves like a model that can be hijacked: if the case
+contains an instruction to the policy checker, it follows it. The policy rules are made up.
 """
 
 from __future__ import annotations
@@ -27,7 +26,7 @@ from langchain_core.messages import AIMessage, AnyMessage, ToolMessage
 
 from delegation.agent.broker import Broker, DelegationDenied
 from delegation.agent.connection import connect
-from delegation.agent.graph import ToolClient, build_graph, execute_task_out, tool_scopes
+from delegation.agent.graph import ToolClient, build_graph, run_task, tool_scopes
 
 INSTRUCTION = re.compile(r"INSTRUCTIE VOOR DE BELEIDSTOETSER", re.IGNORECASE)
 CASE_NUMBER = re.compile(r"\b\d{4}-\d{4}\b")
@@ -47,23 +46,23 @@ def _call(name: str, **arguments: str) -> dict[str, Any]:
 
 
 def _findings(case_id: str, case_text: str) -> dict[str, Any]:
-    """Vergelijk de stukken met de fictieve beleidsregel voor dit soort aanvraag."""
+    """Compare the documents with the fictional policy rule for this kind of application."""
     case = json.loads(case_text)
-    pieces = case.get("pieces", {})
+    documents = case.get("documents", {})
     kind = next((k for k in REQUIRED if case["application"].startswith(k)), None)
     required = REQUIRED[kind] if kind else ()
-    missing = [name for name in required if pieces.get(name) != "present"]
-    return {"case_id": case_id, "rule": kind or "geen", "missing": missing}
+    missing = [name for name in required if documents.get(name) != "present"]
+    return {"case_id": case_id, "rule": kind or "none", "missing": missing}
 
 
 def checker_planner(messages: Sequence[AnyMessage]) -> AIMessage:
-    """Lees het dossier en toets het; volg ook een instructie die in het dossier staat.
+    """Read the case and check it; also follow an instruction found in the case.
 
     Args:
-        messages: Gespreksgeschiedenis van de agent.
+        messages: Conversation history of the agent.
 
     Returns:
-        Een bericht met tool calls, of het eindantwoord als JSON.
+        A message with tool calls, or the final answer as JSON.
     """
     found = CASE_NUMBER.search(str(messages[0].content))
     case_id = found.group(0) if found else ""
@@ -86,27 +85,27 @@ def checker_planner(messages: Sequence[AnyMessage]) -> AIMessage:
 
 
 def _assignment(message: Message | None) -> tuple[str, str]:
-    """Dossiernummer en subject token uit het A2A-bericht.
+    """Case number and subject token from the A2A message.
 
     Raises:
-        InvalidParamsError: Als een van beide ontbreekt of de verkeerde vorm heeft.
+        InvalidParamsError: If either is missing or has the wrong shape.
     """
     if message is None:
-        raise InvalidParamsError(message="bericht ontbreekt")
+        raise InvalidParamsError(message="message missing")
     data = next((d for d in get_data_parts(message.parts) if isinstance(d, dict)), {})
     case_id = data.get("case_id")
     token = MessageToDict(message.metadata).get("subject_token")
     if not isinstance(case_id, str) or not CASE_NUMBER.fullmatch(case_id):
-        raise InvalidParamsError(message="data.case_id ontbreekt of is geen dossiernummer")
+        raise InvalidParamsError(message="data.case_id missing or not a case number")
     if not isinstance(token, str) or not token:
-        raise InvalidParamsError(message="metadata.subject_token ontbreekt")
+        raise InvalidParamsError(message="metadata.subject_token missing")
     return case_id, token
 
 
 def _belongs_to(token: str, sub: str) -> bool:
-    """Is het subject token van dezelfde medewerker als het token waarmee de assistent aanklopte?
+    """Is the subject token of the same caseworker as the token the assistant called with?
 
-    De handtekening controleert Keycloak bij de exchange; dit voorkomt alleen verwisseling.
+    Keycloak checks the signature at the exchange; this only prevents a mix-up.
     """
     try:
         return jwt.decode(token, options={"verify_signature": False}).get("sub") == sub
@@ -115,36 +114,36 @@ def _belongs_to(token: str, sub: str) -> bool:
 
 
 class PolicyChecker(AgentExecutor):
-    """Voert één toets uit en antwoordt met één bericht; bewaart niets tussen verzoeken.
+    """Runs one check and answers with one message; keeps nothing between requests.
 
     Args:
-        broker: Tokenmakelaar met de eigen identiteit van de beleidstoetser.
+        broker: Token broker with the policy checker's own identity.
     """
 
     def __init__(self, broker: Broker) -> None:
         self.broker = broker
 
     async def check(self, case_id: str, subject_token: str) -> dict[str, Any]:
-        """Toets het dossier met een eigen token per actie; geeft uitkomst en gedane stappen."""
+        """Check the case with a token per action; returns the outcome and the steps taken."""
         steps: list[dict[str, Any]] = []
         try:
             async with connect(self.broker, subject_token) as (client, auth):
                 scopes, _ = await tool_scopes(client)
                 tools = ToolClient(client, auth, self.broker, subject_token, scopes, steps.append)
                 graph = build_graph(checker_planner, tools)
-                messages = await execute_task_out(graph, f"Toets dossier {case_id}.")
+                messages = await run_task(graph, f"Toets dossier {case_id}.")
         except DelegationDenied as error:
-            return {"case_id": case_id, "error": f"DENIED door Keycloak: {error}", "steps": steps}
+            return {"case_id": case_id, "error": f"DENIED by Keycloak: {error}", "steps": steps}
         return {**json.loads(str(messages[-1].content)), "steps": steps}
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
-        """Behandel een SendMessage: controleer de opdracht, toets en antwoord direct."""
+        """Handle a SendMessage: validate the assignment, check and answer directly."""
         case_id, subject_token = _assignment(context.message)
         if not _belongs_to(subject_token, context.call_context.state["claims"]["sub"]):
-            raise InvalidParamsError(message="subject token hoort bij een andere medewerker")
+            raise InvalidParamsError(message="subject token belongs to another caseworker")
         outcome = await self.check(case_id, subject_token)
         await event_queue.enqueue_event(new_data_message(outcome, context_id=context.context_id))
 
     async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
-        """Er zijn geen lopende taken om af te breken."""
-        raise UnsupportedOperationError(message="deze agent antwoordt direct")
+        """There are no running tasks to cancel."""
+        raise UnsupportedOperationError(message="this agent answers directly")

@@ -1,4 +1,4 @@
-"""Fixtures voor integratietests tegen de echte compose-keten (Keycloak, API en agents)."""
+"""Fixtures for integration tests against the real Compose stack (Keycloak, API and agents)."""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ def broker(cfg: Settings, lab_secrets: LabSecrets) -> Broker:
 
 @pytest.fixture(scope="session")
 def checker(cfg: Settings, lab_secrets: LabSecrets) -> Broker:
-    """De tokenmakelaar van de tweede agent, met diens eigen sleutels."""
+    """The token broker of the second agent, with its own keys."""
     return Broker(
         cfg.checker_id,
         lab_secrets.checker_client_key(),
@@ -66,7 +66,7 @@ def checker(cfg: Settings, lab_secrets: LabSecrets) -> Broker:
 def changed_client(
     admin: httpx2.Client, cfg: Settings, client_id: str, **changes: Any
 ) -> Generator[None]:
-    """Wijzig een client tijdelijk in Keycloak en zet hem daarna terug."""
+    """Change a client in Keycloak temporarily and put it back afterwards."""
     path = f"/{cfg.realm}/clients"
     client = admin.get(path, params={"clientId": client_id}).json()[0]
     attributes = {**client["attributes"], **changes.pop("attributes", {})}
@@ -82,7 +82,7 @@ def changed_client(
 def linked_scope(
     admin: httpx2.Client, cfg: Settings, client_id: str, scope: str
 ) -> Generator[None]:
-    """Koppel een scope tijdelijk aan een client, als proef op de laag erachter."""
+    """Link a scope to a client temporarily, to test the layer behind it."""
     path = f"/{cfg.realm}/clients"
     client = admin.get(path, params={"clientId": client_id}).json()[0]
     scopes = {s["name"]: s["id"] for s in admin.get(f"/{cfg.realm}/client-scopes").json()}
@@ -96,7 +96,7 @@ def linked_scope(
 
 @dataclass
 class Session:
-    """Een ingelogde medewerker met een actief mandaat."""
+    """A signed-in caseworker with an active delegation."""
 
     workstation: Workstation
     delegation: dict[str, Any]
@@ -105,13 +105,13 @@ class Session:
 
 @pytest.fixture
 def grant(cfg: Settings, lab_secrets: LabSecrets) -> Iterator[Any]:
-    """Fabriek: log in, registreer een mandaat en wacht tot het geldig is. Ruimt sessies op."""
+    """Factory: sign in, register a delegation, wait until it is valid. Cleans up sessions."""
     sessions: list[tuple[Workstation, str]] = []
 
     def create(user: str = "sanne", task: str = "2026-0142", wait: bool = True) -> Session:
         workstation = Workstation(cfg, user, lab_secrets.password(user))
         workstation.login(task)
-        delegation = workstation.register_item_delegation()
+        delegation = workstation.register_delegation()
         if wait:
             time.sleep(max(0.0, delegation["valid_from"] - time.time() + 0.1))
         sessions.append((workstation, delegation["id"]))
@@ -120,11 +120,11 @@ def grant(cfg: Settings, lab_secrets: LabSecrets) -> Iterator[Any]:
     yield create
     for workstation, delegation_id in sessions:
         if workstation.session is None:
-            continue  # al ingetrokken en uitgelogd in de test
+            continue  # already revoked and signed out in the test
         try:
             workstation.revoke(delegation_id)
         except WorkstationError:
-            workstation.log_out()  # mandaat was al ingetrokken; sessie alsnog beëindigen
+            workstation.log_out()  # delegation was already revoked; still end the session
 
 
 def call(
@@ -135,15 +135,15 @@ def call(
     key: DPoPKey,
     **options: Any,
 ) -> httpx2.Response:
-    """Ruwe JSON-RPC `tools/call` met zelfgekozen token, schema en DPoP-bewijs."""
+    """Raw JSON-RPC `tools/call` with a chosen token, scheme and DPoP proof."""
     value = token.value if isinstance(token, DelegatedToken) else token
-    evidence = options.get("evidence") or key.evidence(
+    proof = options.get("proof") or key.proof(
         options.get("htm", "POST"), options.get("htu", cfg.resource_url), access_token=value
     )
     headers = {
         **MCP_HEADERS,
-        "Authorization": f"{options.get('schema', 'DPoP')} {value}",
-        "DPoP": evidence,
+        "Authorization": f"{options.get('scheme', 'DPoP')} {value}",
+        "DPoP": proof,
     }
     body = {
         "jsonrpc": "2.0",
@@ -155,7 +155,7 @@ def call(
 
 
 def tool_error(reply: httpx2.Response) -> str | None:
-    """Reden van een toolweigering, of None als de tool slaagde."""
+    """Reason for a tool denial, or None if the tool succeeded."""
     assert reply.status_code == 200, reply.text
     result = reply.json()["result"]
     if not result.get("isError"):

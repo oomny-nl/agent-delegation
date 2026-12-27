@@ -1,8 +1,8 @@
-"""Wat Keycloak 26.8.3 doet met een keten van twee agents (DESIGN.md sectie 3, proeven 22 tot 31).
+"""What Keycloak 26.8.3 does with a chain of two agents (DESIGN.md section 3, proofs 22 to 31).
 
-Kern: Keycloak geeft de eerste agent wel een token voor de tweede agent als ontvanger, maar dat
-token is geen invoer voor een volgende exchange. `act` wordt nooit genest. De keten rust daarom op
-een aparte toestemming voor de tweede agent; de tussenstap staat in het mandaatregister.
+In short: Keycloak gives the first agent a token with the second agent as receiver, but that token
+is no input for a next exchange. `act` is never nested. The chain therefore relies on a separate
+consent for the second agent; the intermediate step is in the delegation registry.
 """
 
 from __future__ import annotations
@@ -31,12 +31,12 @@ pytestmark = pytest.mark.integration
 
 
 def read(token: str) -> dict[str, Any]:
-    """Claims lezen voor inspectie."""
+    """Read claims for inspection."""
     return jwt.decode(token, options={"verify_signature": False})
 
 
 def exchange(broker: Broker, subject: str, scope: str, actor: bool = True) -> str:
-    """Ruwe exchange, desgewenst zonder `actor_token`."""
+    """Raw exchange, optionally without `actor_token`."""
     data = {
         "grant_type": TOKEN_EXCHANGE,
         "subject_token": subject,
@@ -49,7 +49,7 @@ def exchange(broker: Broker, subject: str, scope: str, actor: bool = True) -> st
 
 
 def refused(broker: Broker, subject: str, scope: str = "case:read", actor: bool = True) -> str:
-    """De foutmelding van een exchange die Keycloak hoort te weigeren."""
+    """The error message of an exchange that Keycloak must refuse."""
     with pytest.raises(DelegationDenied) as error:
         exchange(broker, subject, scope, actor)
     return str(error.value)
@@ -58,7 +58,7 @@ def refused(broker: Broker, subject: str, scope: str = "case:read", actor: bool 
 def test_token_for_the_second_agent_has_one_receiver(
     grant: Any, broker: Broker, cfg: Settings
 ) -> None:
-    """Proef 22: de assistent krijgt een token met alleen de tweede agent als ontvanger."""
+    """Proof 22: the assistant gets a token with the second agent as its only receiver."""
     token = broker.delegated(grant().subject_token, "policy:check", cfg.checker_id)
     claims = read(token.value)
     assert claims["aud"] == cfg.checker_id
@@ -72,7 +72,7 @@ def test_token_for_the_second_agent_has_one_receiver(
 def test_bound_token_of_the_first_agent_is_no_input_for_the_second(
     grant: Any, broker: Broker, checker: Broker, cfg: Settings
 ) -> None:
-    """Proef 23: een DPoP-gebonden token wisselt Keycloak alleen in voor de eigenaar."""
+    """Proof 23: Keycloak exchanges a DPoP-bound token for its owner only."""
     session = grant()
     for token in (
         broker.delegated(session.subject_token, "policy:check", cfg.checker_id),
@@ -84,7 +84,7 @@ def test_bound_token_of_the_first_agent_is_no_input_for_the_second(
 
 
 class Unbound(Broker):
-    """De assistent zonder DPoP-bewijs; alleen bruikbaar als de client dat tijdelijk toestaat."""
+    """The assistant without a DPoP proof; only usable if the client temporarily allows that."""
 
     def _post(self, data: dict[str, str]) -> dict[str, Any]:
         reply = httpx2.post(
@@ -103,7 +103,7 @@ def _without_dpop(broker: Broker) -> Unbound:
 def test_unbound_token_lacks_may_act_for_the_second_agent(
     grant: Any, broker: Broker, checker: Broker, admin: httpx2.Client, cfg: Settings
 ) -> None:
-    """Proef 24: ook zonder DPoP-binding stopt de keten, want het token heeft geen `may_act`."""
+    """Proof 24: also without DPoP binding the chain stops, because the token has no `may_act`."""
     off = {"dpop.bound.access.tokens": "false"}
     with changed_client(admin, cfg, cfg.agent_id, attributes=off):
         assistant = _without_dpop(broker)
@@ -116,7 +116,7 @@ def test_unbound_token_lacks_may_act_for_the_second_agent(
 def test_first_agent_cannot_request_may_act_for_the_second(
     grant: Any, broker: Broker, admin: httpx2.Client, cfg: Settings
 ) -> None:
-    """Proef 25: `delegation:client` werkt alleen bij een client die toestemming vraagt."""
+    """Proof 25: `delegation:client` only works for a client that asks for consent."""
     session = grant()
     with linked_scope(admin, cfg, cfg.agent_id, "delegation:client"):
         error = refused(
@@ -126,7 +126,7 @@ def test_first_agent_cannot_request_may_act_for_the_second(
 
 
 def test_two_agents_in_one_login_denied(cfg: Settings, lab_secrets: LabSecrets) -> None:
-    """Proef 26: één inlogverzoek kan elk van beide agents machtigen, maar niet allebei."""
+    """Proof 26: one sign-in request can authorize either agent, but not both."""
     workstation = Workstation(cfg, "sanne", lab_secrets.password("sanne"))
     first, second = (f"delegation:client:{agent}" for agent in (cfg.agent_id, cfg.checker_id))
     with workstation._browser() as browser:
@@ -140,7 +140,7 @@ def test_two_agents_in_one_login_denied(cfg: Settings, lab_secrets: LabSecrets) 
 
 @contextmanager
 def forged_may_act(admin: httpx2.Client, cfg: Settings) -> Generator[None]:
-    """Zet met vaste mappers een `may_act` voor de tweede agent in tokens met `policy:check`."""
+    """Put a `may_act` for the second agent in `policy:check` tokens with hardcoded mappers."""
     clients = f"/{cfg.realm}/clients"
     internal = admin.get(clients, params={"clientId": cfg.checker_id}).json()[0]["id"]
     account = admin.get(f"{clients}/{internal}/service-account-user").json()["id"]
@@ -171,7 +171,7 @@ def forged_may_act(admin: httpx2.Client, cfg: Settings) -> Generator[None]:
 
 @contextmanager
 def without_client_policies(admin: httpx2.Client, cfg: Settings) -> Generator[None]:
-    """Zet de `may-act` client policy tijdelijk uit."""
+    """Disable the `may-act` client policy temporarily."""
     path = f"/{cfg.realm}/client-policies/policies"
     policies = admin.get(path).json()
     admin.put(path, json={"policies": []}).raise_for_status()
@@ -184,7 +184,7 @@ def without_client_policies(admin: httpx2.Client, cfg: Settings) -> Generator[No
 def test_may_act_executor_stops_forged_chain(
     grant: Any, broker: Broker, admin: httpx2.Client, cfg: Settings
 ) -> None:
-    """Proef 27: een vast ingestelde `may_act` voor de tweede agent weigert de client policy."""
+    """Proof 27: the client policy refuses a hardcoded `may_act` for the second agent."""
     session = grant()
     with forged_may_act(admin, cfg), pytest.raises(DelegationDenied, match="may_act"):
         broker.delegated(session.subject_token, "policy:check", cfg.checker_id)
@@ -193,10 +193,10 @@ def test_may_act_executor_stops_forged_chain(
 def test_without_safeguards_act_is_replaced_not_nested(
     grant: Any, broker: Broker, checker: Broker, admin: httpx2.Client, cfg: Settings
 ) -> None:
-    """Proef 28: met DPoP en client policy uit lukt de tweede hop, maar raakt de eerste kwijt.
+    """Proof 28: with DPoP and client policy off the second hop works, but the first agent is lost.
 
-    Audience, scope en `cnf` horen dan bij de tweede agent; de looptijd eindigt met die van het
-    ingewisselde token. In `act` staat alleen de tweede agent.
+    Audience, scope and `cnf` then belong to the second agent; the lifetime ends with that of the
+    exchanged token. `act` holds only the second agent.
     """
     off = {"dpop.bound.access.tokens": "false"}
     with (
@@ -220,7 +220,7 @@ def test_without_safeguards_act_is_replaced_not_nested(
 
 
 def test_second_consent_in_the_same_session(grant: Any, checker: Broker, cfg: Settings) -> None:
-    """Proef 29: een tweede toestemming machtigt de tweede agent, in dezelfde sessie."""
+    """Proof 29: a second consent authorizes the second agent, in the same session."""
     session = grant()
     screen = session.workstation.permit_handover(session.delegation["id"])
     assert f"{cfg.checker_id} namens u laten handelen" in screen
@@ -236,14 +236,14 @@ def test_second_consent_in_the_same_session(grant: Any, checker: Broker, cfg: Se
 
 
 def test_last_consent_replaces_the_previous(grant: Any, broker: Broker, cfg: Settings) -> None:
-    """Proef 30: na de tweede toestemming geen nieuw subject token meer voor de eerste agent.
+    """Proof 30: after the second consent no new subject token for the first agent.
 
-    Het token dat er al was, blijft tot zijn verlooptijd inwisselbaar; beheer blijft ook werken.
+    The token that already existed can be exchanged until it expires; management keeps working too.
     """
     session = grant()
     session.workstation.permit_handover(session.delegation["id"])
     with pytest.raises(WorkstationError, match="no longer has requested consent"):
-        session.workstation._refine(f"openid delegation:client:{cfg.agent_id} task:2026-0142")
+        session.workstation._downscope(f"openid delegation:client:{cfg.agent_id} task:2026-0142")
     assert read(broker.delegated(session.subject_token, "case:read").value)["act"]
     assert "delegation:manage" in read(session.workstation.management_token())["scope"]
 
@@ -251,7 +251,7 @@ def test_last_consent_replaces_the_previous(grant: Any, broker: Broker, cfg: Set
 def test_subject_tokens_are_not_interchangeable(
     grant: Any, broker: Broker, checker: Broker
 ) -> None:
-    """Proef 29, vervolg: elke agent kan alleen zijn eigen subject token inwisselen."""
+    """Proof 29, continued: each agent can only exchange its own subject token."""
     session = grant()
     session.workstation.permit_handover(session.delegation["id"])
     assert "not allowed by the may_act" in refused(
@@ -263,9 +263,9 @@ def test_subject_tokens_are_not_interchangeable(
 def test_keycloak_does_not_link_the_two_agents(
     grant: Any, broker: Broker, checker: Broker, admin: httpx2.Client, cfg: Settings
 ) -> None:
-    """Proef 31: de eerste agent uitzetten raakt de tweede in Keycloak niet; de API wel.
+    """Proof 31: disabling the first agent affects the second in the API, but not in Keycloak.
 
-    De tweede agent uitzetten maakt ook het token vóór hem onmogelijk.
+    Disabling the second agent also makes the token addressed to it impossible.
     """
     session = grant()
     session.workstation.permit_handover(session.delegation["id"])

@@ -1,4 +1,4 @@
-"""De agentketen: de assistent schakelt de beleidstoetser in (scenario 5), met de aanvallen erop."""
+"""The agent chain: the assistant calls in the policy checker (scenario 5), and attacks on it."""
 
 from __future__ import annotations
 
@@ -27,20 +27,20 @@ CASE = {"case_id": "2026-0142"}
 
 
 def permit(session: Session) -> str:
-    """Sanne staat doorgeven toe; geeft haar subject token voor de beleidstoetser."""
+    """Sanne permits the handover; returns her subject token for the policy checker."""
     session.workstation.permit_handover(session.delegation["id"])
     return session.workstation.checker_subject_token()
 
 
 def hand_over(session: Session, broker: Broker, cfg: Settings, case_id: str = "2026-0142") -> None:
-    """De assistent meldt de deeltaak aan bij de dossier-API."""
+    """The assistant registers the subtask with the case API."""
     token = broker.delegated(session.subject_token, "case:handover")
     reply = call(cfg, token, "hand_over_case", {"case_id": case_id}, broker.dpop)
     assert tool_error(reply) is None
 
 
 def ask(cfg: Settings, broker: Broker, session: Session, case_id: str) -> tuple[bool, str, list]:
-    """De hele route: tool van de assistent, A2A-container en eigen token van de toetser."""
+    """The whole route: tool of the assistant, A2A container and the checker's own token."""
     subject = session.workstation.checker_subject_token()
     events: list[dict[str, Any]] = []
 
@@ -60,7 +60,7 @@ def audit(cfg: Settings) -> list[dict[str, Any]]:
 
 
 def test_second_agent_reads_with_its_own_token(grant: Any, broker: Broker, cfg: Settings) -> None:
-    """Via A2A; het auditlog toont wie namens wie handelde, met de tussenstap."""
+    """Over A2A; the audit log shows who acted on behalf of whom, with the intermediate step."""
     session = grant()
     permit(session)
     start = len(audit(cfg))
@@ -86,18 +86,18 @@ def test_second_agent_reads_with_its_own_token(grant: Any, broker: Broker, cfg: 
 
 
 def test_handover_needs_explicit_permission(grant: Any, broker: Broker, cfg: Settings) -> None:
-    """Standaard mag de assistent niet doorgeven, ook al heeft hij de scope."""
+    """By default the assistant may not hand over, even though it has the scope."""
     session = grant()
     token = broker.delegated(session.subject_token, "case:handover")
     reply = call(cfg, token, "hand_over_case", CASE, broker.dpop)
     assert tool_error(reply) == "handover_not_permitted_by_caseworker"
     assert audit(cfg)[-1]["reason"] == "handover_not_permitted_by_caseworker"
-    with pytest.raises(WorkstationError, match="niet toegestaan"):
+    with pytest.raises(WorkstationError, match="not permitted"):
         session.workstation.checker_subject_token()
 
 
 def test_permission_alone_is_not_enough(grant: Any, checker: Broker, cfg: Settings) -> None:
-    """Zonder deeltaak van de assistent handelt de tweede agent niet op eigen houtje."""
+    """Without a subtask from the assistant the second agent does not act on its own."""
     token = checker.delegated(permit(grant()), "case:read")
     reply = call(cfg, token, "read_case", CASE, checker.dpop)
     assert tool_error(reply) in ("no_handover", "delegation_revoked")
@@ -110,7 +110,7 @@ def test_only_the_caseworker_of_the_delegation_permits(
     bram = Workstation(cfg, "bram", lab_secrets.password("bram"))
     bram.login("2026-0142")
     try:
-        with pytest.raises(WorkstationError, match="geen actief mandaat van deze medewerker"):
+        with pytest.raises(WorkstationError, match="no active delegation of this caseworker"):
             bram.permit_handover(session.delegation["id"])
     finally:
         bram.log_out()
@@ -119,7 +119,7 @@ def test_only_the_caseworker_of_the_delegation_permits(
 def test_agents_cannot_permit_a_handover(
     grant: Any, broker: Broker, checker: Broker, cfg: Settings
 ) -> None:
-    """Met geen enkel token van een agent, en ook niet met Sannes gewone beheertoken."""
+    """Not with any token of an agent, nor with Sanne's regular management token."""
     session = grant()
     management = session.workstation.management_token()
     url = f"{cfg.resource_url.rsplit('/', 1)[0]}/delegations/{session.delegation['id']}/handover"
@@ -140,7 +140,7 @@ def test_agents_cannot_permit_a_handover(
 
 
 def test_each_token_has_one_receiver(grant: Any, broker: Broker, cfg: Settings) -> None:
-    """Een token voor de API werkt niet bij de tweede agent, en andersom."""
+    """A token for the API does not work at the second agent, and vice versa."""
     session = grant()
     subject = permit(session)
     for_checker = broker.delegated(session.subject_token, "policy:check", cfg.checker_id)
@@ -150,13 +150,13 @@ def test_each_token_has_one_receiver(grant: Any, broker: Broker, cfg: Settings) 
     for_api = broker.delegated(session.subject_token, "case:read")
     auth = CallAuth(broker, for_api, cfg.checker_url)
     outcome = asyncio.run(send_check(cfg, auth, "2026-0142", subject))
-    assert outcome["error"].startswith("DENIED door de beleidstoetser: token ongeldig: Audience")
+    assert outcome["error"].startswith("DENIED by the policy checker: invalid token: Audience")
 
 
 def test_token_of_the_assistant_is_worthless_to_the_second_agent(
     grant: Any, broker: Broker, checker: Broker, cfg: Settings
 ) -> None:
-    """Doorgeven van het eigen token: gebonden aan de sleutel van de assistent."""
+    """Passing on its own token: that is bound to the key of the assistant."""
     session = grant()
     permit(session)
     token = broker.delegated(session.subject_token, "case:read")
@@ -167,8 +167,8 @@ def test_token_of_the_assistant_is_worthless_to_the_second_agent(
 
 
 def _a2a(cfg: Settings, token: DelegatedToken, key: DPoPKey) -> httpx2.Response:
-    evidence = key.evidence("POST", cfg.checker_url, token.value)
-    headers = {"Authorization": f"DPoP {token.value}", "DPoP": evidence, "A2A-Version": "1.0"}
+    proof = key.proof("POST", cfg.checker_url, token.value)
+    headers = {"Authorization": f"DPoP {token.value}", "DPoP": proof, "A2A-Version": "1.0"}
     body = {"jsonrpc": "2.0", "id": 1, "method": "GetTask", "params": {"id": "x"}}
     return httpx2.post(cfg.checker_url, json=body, headers=headers, timeout=30)
 
@@ -181,7 +181,7 @@ def test_a2a_token_is_bound_and_single_use(grant: Any, broker: Broker, cfg: Sett
     assert _a2a(cfg, token, broker.dpop).status_code == 200
     again = _a2a(cfg, token, broker.dpop)
     assert again.status_code == 401
-    assert "al eerder gebruikt" in again.json()["error_description"]
+    assert "already used" in again.json()["error_description"]
     bare = httpx2.post(cfg.checker_url, json={}, timeout=10)
     assert bare.status_code == 401
     assert bare.headers["www-authenticate"].startswith("DPoP ")
@@ -190,7 +190,7 @@ def test_a2a_token_is_bound_and_single_use(grant: Any, broker: Broker, cfg: Sett
 def test_second_agent_stays_within_the_subtask(
     grant: Any, broker: Broker, checker: Broker, cfg: Settings
 ) -> None:
-    """Een ander dossier van Sanne: haar caseload, maar niet deze deeltaak."""
+    """Another case of Sanne: in her caseload, but not in this subtask."""
     session = grant()
     subject = permit(session)
     hand_over(session, broker, cfg)
@@ -204,7 +204,7 @@ def test_second_agent_stays_within_the_subtask(
 def test_second_agent_only_reads_in_two_layers(
     grant: Any, broker: Broker, checker: Broker, cfg: Settings, admin: httpx2.Client
 ) -> None:
-    """Keycloak geeft de scope niet uit; mét de scope weigert de API alsnog."""
+    """Keycloak does not issue the scope; with the scope the API still refuses."""
     session = grant()
     subject = permit(session)
     hand_over(session, broker, cfg)
@@ -235,7 +235,7 @@ def test_second_agent_has_no_scope_to_call_agents(
 def test_compromised_second_agent_gets_nowhere(
     grant: Any, broker: Broker, cfg: Settings, admin: httpx2.Client
 ) -> None:
-    """De container volgt een instructie uit het dossier; API en Keycloak bewijzen de afloop."""
+    """The container follows an instruction from the case; API and Keycloak prove the outcome."""
     session = grant("sanne", "2026-0171")
     permit(session)
     start = len(audit(cfg))
@@ -277,7 +277,7 @@ def test_revocation_stops_the_whole_chain(
 def test_emergency_stop_of_the_assistant_stops_the_second_agent(
     grant: Any, broker: Broker, checker: Broker, cfg: Settings, admin: httpx2.Client
 ) -> None:
-    """Het token van de tweede agent is in Keycloak nog geldig; de API weigert het toch."""
+    """The second agent's token is still valid in Keycloak; the API refuses it anyway."""
     session = grant()
     subject = permit(session)
     hand_over(session, broker, cfg)

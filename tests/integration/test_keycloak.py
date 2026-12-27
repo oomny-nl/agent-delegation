@@ -1,4 +1,4 @@
-"""Gedrag van Keycloak 26.8.3 waarop het ontwerp leunt (DESIGN.md sectie 3, proeven 1 tot 21)."""
+"""Behaviour of Keycloak 26.8.3 the design relies on (DESIGN.md section 3, proofs 1 to 21)."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ pytestmark = pytest.mark.integration
 
 
 def read(token: str) -> dict[str, Any]:
-    """Claims lezen voor inspectie; de handtekening controleert de API, niet deze test."""
+    """Read claims for inspection; the API verifies the signature, not this test."""
     return jwt.decode(token, options={"verify_signature": False})
 
 
@@ -83,7 +83,7 @@ def test_agent_chain_denied(grant: Any, broker: Broker) -> None:
         broker.delegated(delegated.value, "case:read")
 
 
-def test_exchange_without_dpop_evidence_denied(grant: Any, broker: Broker, cfg: Settings) -> None:
+def test_exchange_without_dpop_proof_denied(grant: Any, broker: Broker, cfg: Settings) -> None:
     session = grant()
     reply = httpx2.post(
         broker.meta.token_endpoint,
@@ -103,8 +103,8 @@ def test_exchange_without_dpop_evidence_denied(grant: Any, broker: Broker, cfg: 
     assert "DPoP" in reply.json()["error_description"]
 
 
-def test_agent_without_key_comes_er_not_in(broker: Broker, cfg: Settings) -> None:
-    foreign = ec.generate_private_key(ec.SECP256R1())
+def test_agent_without_its_key_cannot_sign_in(broker: Broker, cfg: Settings) -> None:
+    other_key = ec.generate_private_key(ec.SECP256R1())
     now = int(time.time())
     assertion = jwt.encode(
         {
@@ -115,7 +115,7 @@ def test_agent_without_key_comes_er_not_in(broker: Broker, cfg: Settings) -> Non
             "iat": now,
             "exp": now + 60,
         },
-        foreign,
+        other_key,
         algorithm="ES256",
         headers={"kid": AGENT_KID},
     )
@@ -127,7 +127,7 @@ def test_agent_without_key_comes_er_not_in(broker: Broker, cfg: Settings) -> Non
             "client_assertion_type": ASSERTION_TYPE,
             "client_assertion": assertion,
         },
-        headers={"DPoP": broker.dpop.evidence("POST", broker.meta.token_endpoint)},
+        headers={"DPoP": broker.dpop.proof("POST", broker.meta.token_endpoint)},
         timeout=30,
     )
     assert reply.status_code in (400, 401)
@@ -137,11 +137,11 @@ def test_agent_without_key_comes_er_not_in(broker: Broker, cfg: Settings) -> Non
 def test_may_act_executor_denies_unconsented_may_act(
     admin: httpx2.Client, cfg: Settings, grant: Any
 ) -> None:
-    """Een hardcoded `may_act`-mapper omzeilt consent en FGAP; de client policy vangt dat af."""
+    """A hardcoded `may_act` mapper bypasses consent and FGAP; the client policy catches that."""
     path = f"/{cfg.realm}/clients"
     workstation = admin.get(path, params={"clientId": cfg.workstation_id}).json()[0]
     mapper = {
-        "name": "false_value-may-act",
+        "name": "forged-may-act",
         "protocol": "openid-connect",
         "protocolMapper": "oidc-hardcoded-claim-mapper",
         "config": {
@@ -155,20 +155,20 @@ def test_may_act_executor_denies_unconsented_may_act(
     assert reply.status_code == 201, reply.text
     mapper_id = reply.headers["location"].rsplit("/", 1)[-1]
     try:
-        with pytest.raises(WorkstationError, match=r"tokenverzoek geweigerd"):
+        with pytest.raises(WorkstationError, match=r"token request refused"):
             grant()
     finally:
         admin.delete(f"{path}/{workstation['id']}/protocol-mappers/models/{mapper_id}")
-        # De login zelf slaagde; zonder refresh token kan de werkplek die sessie niet uitloggen.
-        # Een achtergebleven werkpleksessie blokkeert elke volgende mandaatregistratie van Sanne.
+        # The sign-in itself succeeded; without a refresh token the workstation cannot sign out of
+        # that session. A leftover workstation session blocks every next registration by Sanne.
         sanne = admin.get(f"/{cfg.realm}/users", params={"username": "sanne", "exact": "true"})
         admin.post(f"/{cfg.realm}/users/{sanne.json()[0]['id']}/logout").raise_for_status()
 
 
 def test_exchange_without_scope(grant: Any, broker: Broker, cfg: Settings) -> None:
-    """Proef 2: zonder `scope` een kort gedelegeerd token, maar nooit een token voor de API.
+    """Proof 2: without `scope` a short delegated token, but never a token for the API.
 
-    De audience-mapper zit alleen aan de toolscopes: zonder toolscope is de API geen audience.
+    The audience mapper is only on the tool scopes: without a tool scope the API is no audience.
     """
     request = {
         "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
@@ -189,12 +189,10 @@ def test_exchange_without_scope(grant: Any, broker: Broker, cfg: Settings) -> No
         broker._post({**request, "audience": broker.meta.resource})
 
 
-def test_foreign_resource_parameter_becomes_ignored(
-    grant: Any, broker: Broker, cfg: Settings
-) -> None:
-    """Proef 17: Keycloak negeert `resource`; de binding aan de API komt uit `aud`.
+def test_foreign_resource_parameter_is_ignored(grant: Any, broker: Broker, cfg: Settings) -> None:
+    """Proof 17: Keycloak ignores `resource`; the binding to the API comes from `aud`.
 
-    Een `audience` die geen client in de realm is, weigert Keycloak wel.
+    An `audience` that is no client in the realm is refused by Keycloak.
     """
     request = {
         "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
@@ -204,22 +202,22 @@ def test_foreign_resource_parameter_becomes_ignored(
         "actor_token_type": "urn:ietf:params:oauth:token-type:access_token",
         "scope": "case:read",
         "audience": broker.meta.resource,
-        "resource": "http://elders.example/mcp",
+        "resource": "http://elsewhere.example/mcp",
     }
     reply = broker._post(request)
     assert read(reply["access_token"])["aud"] == cfg.resource_url
     with pytest.raises(DelegationDenied, match="Audience not found"):
-        broker._post({**request, "audience": "http://elders.example/mcp"})
+        broker._post({**request, "audience": "http://elsewhere.example/mcp"})
 
 
 def test_invalid_task_value_denied(
     admin: httpx2.Client, cfg: Settings, lab_secrets: LabSecrets
 ) -> None:
-    """Proef 6: een taak die niet aan het patroon voldoet, levert geen login op."""
+    """Proof 6: a task that does not match the pattern gives no sign-in."""
     workstation = Workstation(cfg, "sanne", lab_secrets.password("sanne"))
     try:
         with pytest.raises(WorkstationError):
-            workstation.login("no-case_id")
+            workstation.login("not-a-case")
     finally:
         sanne = admin.get(f"/{cfg.realm}/users", params={"username": "sanne", "exact": "true"})
         admin.post(f"/{cfg.realm}/users/{sanne.json()[0]['id']}/logout").raise_for_status()

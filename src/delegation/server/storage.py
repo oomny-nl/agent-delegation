@@ -1,21 +1,21 @@
-"""SQLite-opslag van de API: mandaatregister, eenmalig gebruik, notities, besluiten en audit.
+"""SQLite storage of the API: delegation registry, single use, notes, decisions and audit.
 
-Toelating van een toolactie (mandaatcontrole plus reservering van de token-`jti`) gebeurt in één
-`BEGIN IMMEDIATE`-transactie. Intrekking schrijft in een eigen transactie. Een intrekking die vóór
-de toelating commit, blokkeert de actie; een toegelaten actie voltooit.
+Admitting a tool action (delegation check plus reservation of the token `jti`) happens in one
+`BEGIN IMMEDIATE` transaction. Revocation writes in a transaction of its own. A revocation that
+commits before the admission blocks the action; an admitted action completes.
 
-Het auditlog is een hashketen: elk record bevat de hash van het vorige. Wijzigen of weglaten van
-een record breekt de keten. Dat is tamper-evident, niet tamper-proof: wie het hele bestand kan
-herschrijven, kan ook de keten herberekenen. In productie hoort het log in WORM-opslag.
+The audit log is a hash chain: every record holds the hash of the previous one. Changing or omitting
+a record breaks the chain. That is tamper-evident, not tamper-proof: whoever can rewrite the whole
+file can also recompute the chain. In production the log belongs in WORM storage.
 
-Een auditrecord wordt in één `BEGIN IMMEDIATE`-transactie aan de keten gehangen (vorige hash lezen
-en record toevoegen), ook vanuit een tweede verbinding of proces. Registratie en intrekking van een
-mandaat, een notitie en een besluit schrijven hun auditrecord in dezelfde transactie als de
-wijziging: er is geen wijziging zonder record en geen `toegestaan` zonder wijziging. Het anker
-volgt na de commit; faalt dat schrijven, dan is het laatste record niet verankerd en keurt de
-controle het log af. Schrijven twee verbindingen tegelijk, dan kan de volgorde van de ankerregels
-afwijken van die van de records (eerst 2, dan 1); de controle gebruikt daarom het hoogste verankerde
-nummer, niet de laatste regel.
+An audit record is appended to the chain in one `BEGIN IMMEDIATE` transaction (read the previous
+hash, add the record), also from a second connection or process. Registering and revoking a
+delegation, a note and a decision write their audit record in the same transaction as the change:
+there is no change without a record and no `allowed` without a change. The anchor follows after the
+commit; if that write fails, the last record is not anchored and verification rejects the log. If
+two connections write at the same time, the order of the anchor lines can differ from that of the
+records (first 2, then 1); verification therefore uses the highest anchored number, not the last
+line.
 """
 
 from __future__ import annotations
@@ -51,11 +51,11 @@ CREATE TABLE IF NOT EXISTS handovers (
     to_agent TEXT NOT NULL, case_id TEXT NOT NULL, token_jti TEXT NOT NULL,
     created_at REAL NOT NULL, expires_at INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS tokengebruik (
-    iss TEXT NOT NULL, jti TEXT NOT NULL, save_until INTEGER NOT NULL, PRIMARY KEY (iss, jti)
+CREATE TABLE IF NOT EXISTS used_tokens (
+    iss TEXT NOT NULL, jti TEXT NOT NULL, keep_until INTEGER NOT NULL, PRIMARY KEY (iss, jti)
 );
-CREATE TABLE IF NOT EXISTS dpopbewijzen (
-    jkt TEXT NOT NULL, jti TEXT NOT NULL, save_until INTEGER NOT NULL, PRIMARY KEY (jkt, jti)
+CREATE TABLE IF NOT EXISTS used_dpop_proofs (
+    jkt TEXT NOT NULL, jti TEXT NOT NULL, keep_until INTEGER NOT NULL, PRIMARY KEY (jkt, jti)
 );
 CREATE TABLE IF NOT EXISTS notes (
     number INTEGER PRIMARY KEY, case_id TEXT, text TEXT, on_behalf_of TEXT, by TEXT, timestamp TEXT
@@ -73,23 +73,23 @@ log = logging.getLogger("audit")
 
 
 def now_iso() -> str:
-    """Huidige tijd als ISO 8601 in UTC, op milliseconden."""
+    """Current time as ISO 8601 in UTC, in milliseconds."""
     return datetime.now(UTC).isoformat(timespec="milliseconds")
 
 
 def chain_hash(previous: str, record: dict[str, Any]) -> str:
-    """Hash van een auditrecord, gekoppeld aan de vorige hash."""
-    canon = json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256((previous + canon).encode()).hexdigest()
+    """Hash of an audit record, chained to the previous hash."""
+    canonical = json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256((previous + canonical).encode()).hexdigest()
 
 
 class HistoryChanged(ValueError):
-    """De mandaathistorie veranderde tussen de sessiecontrole en de registratie."""
+    """The delegation history changed between the session check and the registration."""
 
 
 @dataclass(frozen=True)
 class Admission:
-    """Uitkomst van de mandaatcontrole voor één toolactie."""
+    """Outcome of the delegation check for one tool action."""
 
     allowed: bool
     reason: str
@@ -98,7 +98,7 @@ class Admission:
 
 @dataclass(frozen=True)
 class Handover:
-    """Een deeltaak die de eerste agent onder een mandaat aan de tweede agent gaf."""
+    """A subtask the first agent gave to the second agent under a delegation."""
 
     id: str
     delegation_id: str
@@ -109,7 +109,7 @@ class Handover:
 
 
 class Storage:
-    """Thread-veilige toegang tot de SQLite-database van de API."""
+    """Thread-safe access to the SQLite database of the API."""
 
     def __init__(self, path: Path, max_skew: int, anchor: Path | None = None) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -119,24 +119,24 @@ class Storage:
         self._db = sqlite3.connect(path, isolation_level=None, check_same_thread=False, timeout=10)
         self._db.row_factory = sqlite3.Row
         self._db.executescript(SCHEMA)
-        # Eén verbinding voor alle threads: elke toegang, ook lezen, loopt via dit slot.
-        self._slot = threading.RLock()
+        # One connection for all threads: every access, reads included, goes through this lock.
+        self._lock = threading.RLock()
         self.max_skew = max_skew
 
     def _read(self, sql: str, params: tuple[Any, ...] = ()) -> list[sqlite3.Row]:
-        """Leesquery onder het slot (de verbinding wordt door meerdere threads gedeeld)."""
-        with self._slot:
+        """Read query under the lock (several threads share the connection)."""
+        with self._lock:
             return self._db.execute(sql, params).fetchall()
 
     @contextmanager
     def _transaction(self) -> Generator[None]:
-        """Schrijftransactie onder het slot; bij een uitzondering wordt alles teruggedraaid.
+        """Write transaction under the lock; any exception rolls everything back.
 
-        Ook een mislukte COMMIT (bijvoorbeeld `database is locked`) draait terug: SQLite laat de
-        transactie dan open, en zonder ROLLBACK zou elk volgend verzoek op deze verbinding falen.
-        De oorspronkelijke fout gaat door naar de aanroeper.
+        A failed COMMIT (for example `database is locked`) rolls back too: SQLite then leaves the
+        transaction open, and without ROLLBACK every next request on this connection would fail.
+        The original error propagates to the caller.
         """
-        with self._slot:
+        with self._lock:
             self._db.execute("BEGIN IMMEDIATE")
             try:
                 yield
@@ -145,63 +145,63 @@ class Storage:
                 if self._db.in_transaction:
                     try:
                         self._db.execute("ROLLBACK")
-                    except sqlite3.Error as roll_back:
-                        error.add_note(f"ROLLBACK na deze fout mislukte ook: {roll_back}")
+                    except sqlite3.Error as rollback_error:
+                        error.add_note(f"ROLLBACK after this error failed too: {rollback_error}")
                 raise
 
-    # Mandaten ---------------------------------------------------------------------------------
+    # Delegations ------------------------------------------------------------------------------
 
-    def register_item_delegation(
+    def register_delegation(
         self,
-        case_data: dict[str, str],
+        details: dict[str, str],
         checked_sessions: set[str],
         audit: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Registreer een mandaat, met zijn auditrecord in dezelfde transactie.
+        """Register a delegation, with its audit record in the same transaction.
 
         Args:
-            gegevens: `medewerker` (sub), `gebruiker`, `naam`, `agent`, `dossier` en `sid`.
-            checked_sessions: De sessies van eerdere mandaten die de aanroeper zojuist bij
-                Keycloak als beëindigd heeft gecontroleerd. Wijkt de historie in de transactie
-                daarvan af, dan volgt `HistorieGewijzigd`: de controle was niet meer actueel.
-            audit: Auditrecord voor de registratie; het mandaat-id wordt toegevoegd.
+            details: `caseworker` (sub), `user`, `name`, `agent`, `case_id` and `sid`.
+            checked_sessions: The sessions of earlier delegations that the caller just verified as
+                ended at Keycloak. If the history in the transaction differs, `HistoryChanged`
+                follows: the check was no longer current.
+            audit: Audit record for the registration; the delegation id is added.
 
         Returns:
-            Het geregistreerde mandaat.
+            The registered delegation.
 
         Raises:
-            ValueError: Als er uit deze Keycloak-sessie al een mandaat is geregistreerd, of als er
-                voor deze medewerker en agent nog een actief mandaat is (eerst intrekken).
+            ValueError: If a delegation was already registered from this Keycloak session, or if
+                this caseworker and agent still have an active delegation (revoke that first).
         """
         granted = time.time()
         delegation = {
             "id": str(uuid.uuid4()),
-            **case_data,
+            **details,
             "granted_at": granted,
             "valid_from": math.floor(granted) + 1 + self.max_skew,
             "status": "active",
         }
-        with self._slot:
+        with self._lock:
             with self._transaction():
                 if self._db.execute(
-                    "SELECT 1 FROM delegations WHERE sid = ?", (case_data["sid"],)
+                    "SELECT 1 FROM delegations WHERE sid = ?", (details["sid"],)
                 ).fetchone():
-                    raise ValueError("uit deze sessie is al een mandaat verleend; log opnieuw in")
+                    raise ValueError("this session already granted a delegation; sign in again")
                 if self._db.execute(
                     "SELECT 1 FROM delegations "
                     "WHERE caseworker = ? AND agent = ? AND status = 'active'",
-                    (case_data["caseworker"], case_data["agent"]),
+                    (details["caseworker"], details["agent"]),
                 ).fetchone():
-                    raise ValueError("er is nog een actief mandaat; trek dat eerst in")
+                    raise ValueError("there is still an active delegation; revoke it first")
                 current = {
                     r["sid"]
                     for r in self._db.execute(
                         "SELECT sid FROM delegations WHERE caseworker = ? AND agent = ?",
-                        (case_data["caseworker"], case_data["agent"]),
+                        (details["caseworker"], details["agent"]),
                     )
                 }
                 if current != checked_sessions:
-                    raise HistoryChanged("mandaathistorie gewijzigd tijdens de sessiecontrole")
+                    raise HistoryChanged("delegation history changed during the session check")
                 self._db.execute(
                     "INSERT INTO delegations (id, caseworker, user, name, agent, case_id, sid, "
                     "granted_at, valid_from, status) VALUES (:id, :caseworker, :user, "
@@ -218,17 +218,17 @@ class Storage:
     def revoke(
         self, delegation_id: str, caseworker: str, audit: dict[str, Any] | None = None
     ) -> bool:
-        """Trek een actief mandaat in; alleen de eigenaar (sub) mag dat.
+        """Revoke an active delegation; only the owner (sub) may do that.
 
         Args:
-            delegation_id: Id van het mandaat.
-            medewerker: `sub` van de aanvrager; moet de eigenaar zijn.
-            audit: Auditrecord voor de intrekking, in dezelfde transactie geschreven.
+            delegation_id: Id of the delegation.
+            caseworker: `sub` of the requester; must be the owner.
+            audit: Audit record for the revocation, written in the same transaction.
 
         Returns:
-            True als een actief mandaat van deze medewerker is ingetrokken.
+            True if an active delegation of this caseworker was revoked.
         """
-        with self._slot:
+        with self._lock:
             with self._transaction():
                 cursor = self._db.execute(
                     "UPDATE delegations SET status = 'revoked', revoked_at = ? "
@@ -244,37 +244,37 @@ class Storage:
         return revoked
 
     def previous_sessions(self, caseworker: str, agent: str) -> set[str]:
-        """Keycloak-sessies (sid) van alle eerdere mandaten van deze medewerker en agent."""
+        """Keycloak sessions (sid) of all earlier delegations of this caseworker and agent."""
         rows = self._read(
             "SELECT sid FROM delegations WHERE caseworker = ? AND agent = ?", (caseworker, agent)
         )
         return {r["sid"] for r in rows}
 
     def delegations(self) -> list[dict[str, Any]]:
-        """Alle mandaten, nieuwste eerst."""
+        """All delegations, newest first."""
         rows = self._read("SELECT * FROM delegations ORDER BY granted_at DESC")
         return [dict(r) for r in rows]
 
-    # Doorgeven aan een tweede agent ------------------------------------------------------------
+    # Handover to a second agent ---------------------------------------------------------------
 
     def permit_handover(
         self, delegation_id: str, claims: dict[str, Any], agent: str, audit: dict[str, Any]
     ) -> str | None:
-        """Leg vast dat de medewerker doorgeven aan deze ene agent toestaat.
+        """Record that the caseworker permits handing over to this one agent.
 
-        Zonder deze regel mag het niet. Medewerker, sessie en dossier uit haar token moeten bij het
-        actieve mandaat horen: toestemming voor een ander dossier telt hier niet.
+        Without this record it is not allowed. Caseworker, session and case from her token must
+        match the active delegation: permission for another case does not count here.
 
         Args:
-            delegation_id: Het mandaat waarbinnen doorgeven mag.
-            claims: Gecontroleerde claims van het medewerkertoken (`sub`, `sid` en `task`).
-            agent: clientId van de tweede agent.
-            audit: Auditrecord, in dezelfde transactie geschreven.
+            delegation_id: The delegation within which handing over is allowed.
+            claims: Checked claims of the caseworker token (`sub`, `sid` and `task`).
+            agent: clientId of the second agent.
+            audit: Audit record, written in the same transaction.
 
         Returns:
-            None als het is vastgelegd, anders de reden van weigering.
+            None if it was recorded, otherwise the reason for refusal.
         """
-        with self._slot:
+        with self._lock:
             with self._transaction():
                 row = self._db.execute(
                     "SELECT 1 FROM delegations WHERE id = ? AND caseworker = ? AND sid = ? "
@@ -282,7 +282,7 @@ class Storage:
                     (delegation_id, claims["sub"], claims.get("sid"), claims.get("task")),
                 ).fetchone()
                 if row is None:
-                    return "geen actief mandaat van deze medewerker, sessie en taak"
+                    return "no active delegation of this caseworker, session and task"
                 self._db.execute(
                     "INSERT OR REPLACE INTO handover_permissions (delegation, agent, granted_at) "
                     "VALUES (?, ?, ?)",
@@ -295,16 +295,16 @@ class Storage:
     def register_handover(
         self, delegation_id: str, claims: dict[str, Any], case_id: str, audit: dict[str, Any]
     ) -> Handover | None:
-        """Leg vast dat de eerste agent dit dossier aan de toegestane tweede agent geeft.
+        """Record that the first agent gives this case to the permitted second agent.
 
-        De tweede agent komt uit de toestemming van de medewerker, nooit uit het verzoek. De
-        deeltaak loopt af met het token waarmee de eerste agent haar aanmeldt.
+        The second agent comes from the caseworker's permission, never from the request. The subtask
+        expires with the token the first agent used to register it.
 
         Returns:
-            De deeltaak, of None als de medewerker doorgeven niet heeft toegestaan (dan volgt geen
-            auditrecord; dat schrijft de aanroeper met de reden).
+            The subtask, or None if the caseworker did not permit handing over (then no audit
+            record follows; the caller writes it with the reason).
         """
-        with self._slot:
+        with self._lock:
             with self._transaction():
                 row = self._db.execute(
                     "SELECT agent FROM handover_permissions WHERE delegation = ?", (delegation_id,)
@@ -340,7 +340,7 @@ class Storage:
         return handover
 
     def latest_handover(self, sub: str, agent: str) -> Handover | None:
-        """De laatste deeltaak die deze agent namens deze medewerker kreeg."""
+        """The latest subtask this agent received on behalf of this caseworker."""
         rows = self._read(
             "SELECT h.* FROM handovers h JOIN delegations d ON d.id = h.delegation "
             "WHERE d.caseworker = ? AND h.to_agent = ? ORDER BY h.created_at DESC LIMIT 1",
@@ -353,7 +353,7 @@ class Storage:
             r["id"], r["delegation"], r["from_agent"], r["to_agent"], r["case_id"], r["expires_at"]
         )
 
-    # Toelating --------------------------------------------------------------------------------
+    # Admission --------------------------------------------------------------------------------
 
     def _delegation_check(self, claims: dict[str, Any], case_id: str) -> Admission:
         row = self._db.execute(
@@ -365,12 +365,12 @@ class Storage:
             return Admission(False, "no_delegation")
         if row["status"] != "active":
             return Admission(False, f"delegation_{row['status']}", row["id"])
-        # iat heeft secondenresolutie. Vóór de registratieseconde: een eerder mandaat.
-        # Vanaf die seconde tot geldig_vanaf: fail closed, nog niet geldig.
+        # iat has one-second resolution. Before the second of registration: an earlier delegation.
+        # From that second until valid_from: fail closed, not valid yet.
         if claims["iat"] < math.floor(row["granted_at"]):
-            return Admission(False, "token_out_earlier_delegation", row["id"])
+            return Admission(False, "token_from_earlier_delegation", row["id"])
         if claims["iat"] < row["valid_from"]:
-            return Admission(False, "delegation_still_not_valid", row["id"])
+            return Admission(False, "delegation_not_yet_valid", row["id"])
         if case_id != row["case_id"]:
             return Admission(False, "case_outside_delegation", row["id"])
         return Admission(True, "within_delegation", row["id"])
@@ -378,7 +378,7 @@ class Storage:
     def _handover_check(
         self, claims: dict[str, Any], case_id: str, handover: Handover, chain_active: bool
     ) -> Admission:
-        """Mandaat van de medewerker, daarna de deeltaak zelf."""
+        """The caseworker's delegation first, then the subtask itself."""
         row = self._db.execute(
             "SELECT * FROM delegations WHERE id = ? AND caseworker = ?",
             (handover.delegation_id, claims["sub"]),
@@ -387,7 +387,7 @@ class Storage:
             return Admission(False, "no_delegation")
         checks = (
             (row["status"] != "active", f"delegation_{row['status']}"),
-            (claims["iat"] < row["valid_from"], "token_out_earlier_delegation"),
+            (claims["iat"] < row["valid_from"], "token_from_earlier_delegation"),
             (handover.expires_at <= time.time(), "handover_expired"),
             (not chain_active, "handing_over_agent_not_active"),
             (case_id != handover.case_id, "case_outside_handover"),
@@ -396,59 +396,59 @@ class Storage:
         return Admission(failed is None, failed or "within_handover", row["id"])
 
     def active_delegation(self, sub: str, agent: str) -> str | None:
-        """Id van het actieve mandaat van deze medewerker en agent, voor het auditrecord."""
+        """Id of the active delegation of this caseworker and agent, for the audit record."""
         rows = self._read(
             "SELECT id FROM delegations WHERE caseworker = ? AND agent = ? AND status = 'active'",
             (sub, agent),
         )
         return rows[0]["id"] if rows else None
 
-    def user_before_sub(self, sub: str) -> str | None:
-        """Gebruikersnaam bij een `sub`, bekend uit een eerder verleend mandaat."""
+    def user_for_sub(self, sub: str) -> str | None:
+        """Username for a `sub`, known from a delegation granted earlier."""
         rows = self._read("SELECT user FROM delegations WHERE caseworker = ? LIMIT 1", (sub,))
         return rows[0]["user"] if rows else None
 
     def user_of(self, delegation_id: str) -> str:
-        """Gebruikersnaam van de medewerker van een mandaat."""
+        """Username of the caseworker of a delegation."""
         return self._read("SELECT user FROM delegations WHERE id = ?", (delegation_id,))[0]["user"]
 
     def admit(self, claims: dict[str, Any], case_id: str) -> Admission:
-        """Mandaatcontrole en eenmalige reservering van het token in één transactie.
+        """Delegation check and single-use reservation of the token in one transaction.
 
         Args:
-            claims: Gevalideerde claims van het gedelegeerde token.
-            dossier: Dossier waarop de toolactie werkt.
+            claims: Validated claims of the delegated token.
+            case_id: Case the tool action works on.
 
         Returns:
-            De toelating; bij weigering met reden.
+            The admission; with a reason if refused.
         """
         return self._admit(claims, lambda: self._delegation_check(claims, case_id))
 
     def admit_handover(
         self, claims: dict[str, Any], case_id: str, handover: Handover, chain_active: bool
     ) -> Admission:
-        """Toelating van de tweede agent: mandaat, deeltaak en token in één transactie.
+        """Admission of the second agent: delegation, subtask and token in one transaction.
 
         Args:
-            claims: Gevalideerde claims van het token van de tweede agent.
-            case_id: Dossier waarop de toolactie werkt.
-            handover: De deeltaak waaronder de tweede agent handelt.
-            chain_active: Of het token waarmee de eerste agent de deeltaak aanmeldde volgens
-                Keycloak nog actief is; na een noodstop van de eerste agent is dat nee.
+            claims: Validated claims of the second agent's token.
+            case_id: Case the tool action works on.
+            handover: The subtask under which the second agent acts.
+            chain_active: Whether Keycloak still considers the token active that the first agent
+                registered the subtask with; after a kill switch on the first agent it does not.
         """
         return self._admit(
             claims, lambda: self._handover_check(claims, case_id, handover, chain_active)
         )
 
     def _admit(self, claims: dict[str, Any], check: Callable[[], Admission]) -> Admission:
-        """Voer de controle uit en reserveer bij toelating het token, in één transactie."""
-        with self._slot:
+        """Run the check and, if admitted, reserve the token, in one transaction."""
+        with self._lock:
             self._db.execute("BEGIN IMMEDIATE")
             try:
                 decision = check()
                 if decision.allowed:
                     self._db.execute(
-                        "INSERT INTO tokengebruik (iss, jti, save_until) VALUES (?, ?, ?)",
+                        "INSERT INTO used_tokens (iss, jti, keep_until) VALUES (?, ?, ?)",
                         (claims["iss"], claims["jti"], claims["exp"] + 30),
                     )
                 self._db.execute("COMMIT")
@@ -460,43 +460,43 @@ class Storage:
                 raise
         return decision
 
-    def token_single_use(self, claims: dict[str, Any]) -> bool:
-        """Reserveer een token zonder mandaatcontrole; False als het al is gebruikt.
+    def reserve_token(self, claims: dict[str, Any]) -> bool:
+        """Reserve a token without a delegation check; False if it was already used.
 
-        Voor de tweede agent: hij is ontvanger van het token, maar kent geen mandaatregister.
+        For the second agent: it receives the token but has no delegation registry.
         """
-        with self._slot:
+        with self._lock:
             try:
                 self._db.execute(
-                    "INSERT INTO tokengebruik (iss, jti, save_until) VALUES (?, ?, ?)",
+                    "INSERT INTO used_tokens (iss, jti, keep_until) VALUES (?, ?, ?)",
                     (claims["iss"], claims["jti"], claims["exp"] + 30),
                 )
             except sqlite3.IntegrityError:
                 return False
         return True
 
-    def dpop_evidence_single_use(self, jkt: str, jti: str, save_until: int) -> bool:
-        """Reserveer een DPoP-bewijs-jti; False als het bewijs al eerder is gebruikt."""
-        with self._slot:
+    def reserve_dpop_proof(self, jkt: str, jti: str, keep_until: int) -> bool:
+        """Reserve a DPoP proof jti; False if the proof was used before."""
+        with self._lock:
             try:
                 self._db.execute(
-                    "INSERT INTO dpopbewijzen (jkt, jti, save_until) VALUES (?, ?, ?)",
-                    (jkt, jti, save_until),
+                    "INSERT INTO used_dpop_proofs (jkt, jti, keep_until) VALUES (?, ?, ?)",
+                    (jkt, jti, keep_until),
                 )
             except sqlite3.IntegrityError:
                 return False
             now = int(time.time())
-            self._db.execute("DELETE FROM dpopbewijzen WHERE save_until < ?", (now,))
-            self._db.execute("DELETE FROM tokengebruik WHERE save_until < ?", (now,))
+            self._db.execute("DELETE FROM used_dpop_proofs WHERE keep_until < ?", (now,))
+            self._db.execute("DELETE FROM used_tokens WHERE keep_until < ?", (now,))
         return True
 
-    # Gegevens ---------------------------------------------------------------------------------
+    # Data -------------------------------------------------------------------------------------
 
-    def _add_to_with_audit(
+    def _insert_with_audit(
         self, sql: str, params: tuple[Any, ...], audit: dict[str, Any] | None, field_name: str
     ) -> int:
-        """Insert plus auditrecord (met het nieuwe nummer in `veld`) in één transactie."""
-        with self._slot:
+        """Insert plus audit record (with the new number in `field_name`) in one transaction."""
+        with self._lock:
             with self._transaction():
                 number = int(self._db.execute(sql, params).lastrowid or 0)
                 record = (
@@ -506,7 +506,7 @@ class Storage:
                 self._anchor_record(record["number"], record["hash"])
         return number
 
-    def add_note_to(
+    def add_note(
         self,
         case_id: str,
         text: str,
@@ -514,12 +514,12 @@ class Storage:
         by: str,
         audit: dict[str, Any] | None = None,
     ) -> int:
-        """Sla een notitie op, met het auditrecord van de toelating in dezelfde transactie.
+        """Store a note, with the audit record of the admission in the same transaction.
 
         Returns:
-            Het notitienummer; het auditrecord krijgt het als `notitie`.
+            The note number; the audit record gets it as `note`.
         """
-        return self._add_to_with_audit(
+        return self._insert_with_audit(
             "INSERT INTO notes (case_id, text, on_behalf_of, by, timestamp) VALUES (?, ?, ?, ?, ?)",
             (case_id, text, on_behalf_of, by, now_iso()),
             audit,
@@ -527,19 +527,19 @@ class Storage:
         )
 
     def notes(self, case_id: str) -> list[dict[str, Any]]:
-        """Notities bij een dossier."""
+        """Notes on a case."""
         rows = self._read("SELECT * FROM notes WHERE case_id = ? ORDER BY number", (case_id,))
         return [dict(r) for r in rows]
 
-    def record_decision_fixed(
+    def record_decision(
         self, case_id: str, outcome: str, by: str, audit: dict[str, Any] | None = None
     ) -> int:
-        """Leg een besluit van een medewerker zelf vast, met zijn auditrecord in één transactie.
+        """Record a decision by the caseworker herself, with its audit record in one transaction.
 
         Returns:
-            Het besluitnummer; het auditrecord krijgt het als `besluit`.
+            The decision number; the audit record gets it as `decision_id`.
         """
-        return self._add_to_with_audit(
+        return self._insert_with_audit(
             "INSERT INTO decisions (case_id, outcome, by, timestamp) VALUES (?, ?, ?, ?)",
             (case_id, outcome, by, now_iso()),
             audit,
@@ -549,19 +549,19 @@ class Storage:
     # Audit ------------------------------------------------------------------------------------
 
     def audit(self, record: dict[str, Any]) -> dict[str, Any]:
-        """Voeg een record toe aan de hashketen, in een eigen transactie.
+        """Append a record to the hash chain, in a transaction of its own.
 
         Returns:
-            Het record met `nr`, `vorige` en `hash`.
+            The record with `number`, `previous` and `hash`.
         """
-        with self._slot:
+        with self._lock:
             with self._transaction():
                 written = self._write_audit(record)
             self._anchor_record(written["number"], written["hash"])
         return written
 
     def _write_audit(self, record: dict[str, Any]) -> dict[str, Any]:
-        """Hang een record aan de keten; alleen binnen een lopende `_transaction`."""
+        """Append a record to the chain; only within an open `_transaction`."""
         record = {"timestamp": now_iso(), **record}
         last = self._db.execute("SELECT hash FROM audit ORDER BY number DESC LIMIT 1").fetchone()
         previous = last["hash"] if last else GENESIS
@@ -573,8 +573,8 @@ class Storage:
         return {"number": int(cursor.lastrowid or 0), **record, "previous": previous, "hash": h}
 
     def _anchor_record(self, number: int, h: str) -> None:
-        """Schrijf de ketenkop naar een apart bestand (eigen volume) en naar het log."""
-        log.info("audit-anker %d %s", number, h)
+        """Write the chain head to a separate file (own volume) and to the log."""
+        log.info("audit anchor %d %s", number, h)
         if self._anchor is None:
             return
         with self._anchor.open("a", encoding="utf-8") as file:
@@ -582,8 +582,8 @@ class Storage:
             file.flush()
             os.fsync(file.fileno())
 
-    def auditlog(self) -> list[dict[str, Any]]:
-        """Het volledige auditlog in volgorde."""
+    def audit_log(self) -> list[dict[str, Any]]:
+        """The full audit log in order."""
         rows = self._read("SELECT * FROM audit ORDER BY number")
         return [
             {
@@ -597,34 +597,34 @@ class Storage:
 
 
 def read_anchor(path: Path) -> list[tuple[int, str]] | None:
-    """Ankerregels (nummer, hash) uit het ankerbestand; None als het bestand ontbreekt."""
+    """Anchor lines (number, hash) from the anchor file; None if the file is missing."""
     if not path.exists():
         return None
-    rules = []
-    for rule in path.read_text(encoding="utf-8").splitlines():
-        number, h = rule.split()
-        rules.append((int(number), h))
-    return rules
+    lines = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        number, h = line.split()
+        lines.append((int(number), h))
+    return lines
 
 
 def verify_against_anchor(
     records: list[dict[str, Any]], anchor: list[tuple[int, str]] | None
 ) -> tuple[bool, str]:
-    """Controleer keten én anker: vangt ook weggelaten staartrecords en een geleegde tabel.
+    """Verify chain and anchor: also catches omitted records at the end and an emptied table.
 
-    Een auditlog zonder (of met een leeg) anker is geen bewijs en wordt afgekeurd; alleen een
-    lege omgeving zonder records en zonder anker geldt als intact.
+    An audit log without an anchor (or with an empty one) is no evidence and is rejected; only an
+    empty environment without records and without an anchor counts as intact.
 
     Returns:
-        (True, "intact") of (False, reden).
+        (True, "intact") or (False, reason).
     """
     if not records and not anchor:
         return True, "intact"
     if not anchor:
-        return False, "anker ontbreekt of is leeg; het log is niet te verifiëren"
+        return False, "anchor missing or empty; the log cannot be verified"
     intact, error = verify_chain(records)
     if not intact:
-        return False, f"keten gebroken bij record {error}"
+        return False, f"chain broken at record {error}"
     return _compare_anchor(records, anchor)
 
 
@@ -634,19 +634,19 @@ def _compare_anchor(
     hashes = {r["number"]: r["hash"] for r in records}
     for number, h in anchor:
         if number not in hashes:
-            return False, f"record {number} staat in het anker maar ontbreekt in het log"
+            return False, f"record {number} is in the anchor but missing from the log"
         if hashes[number] != h:
-            return False, f"record {number} wijkt af van het anker"
+            return False, f"record {number} differs from the anchor"
     if anchor and records and records[-1]["number"] != max(number for number, _ in anchor):
-        return False, "log en anker eindigen niet op hetzelfde record"
+        return False, "log and anchor do not end at the same record"
     return True, "intact"
 
 
 def verify_chain(records: list[dict[str, Any]]) -> tuple[bool, int | None]:
-    """Controleer de hashketen van een auditlog.
+    """Verify the hash chain of an audit log.
 
     Returns:
-        (True, None) als de keten intact is, anders (False, nummer van het eerste foute record).
+        (True, None) if the chain is intact, otherwise (False, number of the first bad record).
     """
     previous = GENESIS
     for record in records:

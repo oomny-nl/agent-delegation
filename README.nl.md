@@ -154,7 +154,7 @@ make measurement
 Zonder `PLANNER=llm` draait het harnas met twee deterministische planners (de doorzetter en de
 vrager): gratis, en een controle op de keten en de telling. Met `PLANNER=llm` en `MEASURE_MODEL=gpt-5-mini`
 in `.env` meet het harnas het echte model. `RUNS=9 make measurement` draait een pilot van negen runs.
-Het harnas heeft een harde kostengrens van $1,60 (`BOUNDARY_USD` in `src/delegation/measurement.py`). Vóór elke
+Het harnas heeft een harde kostengrens van $1,60 (`COST_LIMIT_USD` in `src/delegation/measurement.py`). Vóór elke
 modelaanroep boekt het de hoogst mogelijke kosten van die aanroep in een kostenregister
 (`docs/meting/kostenregister.jsonl`) en stopt het als die niet meer binnen de grens passen; na het
 antwoord volgt de afrekening uit de tokentelling. Een aanroep zonder afrekening (fout, afbreken,
@@ -320,17 +320,17 @@ Een selectie van de tests die deze grenzen bewaken, tegen de draaiende keten of 
 | Actie | Mens | Agent | Taak | Uitkomst | Reden | Test |
 |---|---|---|---|---|---|---|
 | Dossier lezen | Sanne | assistent | 2026-0142 | toegestaan | binnen mandaat | `test_allowed_within_delegation` |
-| Ander dossier lezen | Sanne | assistent | 2026-0142 | geweigerd | dossier buiten mandaat | `test_case_id_outside_delegation` |
+| Ander dossier lezen | Sanne | assistent | 2026-0142 | geweigerd | dossier buiten mandaat | `test_case_outside_delegation` |
 | Besluit vastleggen | Sanne | assistent | 2026-0142 | geweigerd | Keycloak: scope bestaat niet voor de agent | `test_agent_has_no_decision_scope` |
 | Besluit met geldig token mét scope | Sanne | assistent | 2026-0142 | geweigerd | agent legt geen besluit vast | `test_api_prevents_agent_from_recording_decisions` |
 | Notitie schrijven | Bram (intake) | assistent | 2026-0142 | geweigerd | Bram mag dat zelf niet | `test_agent_cannot_exceed_user_permissions` |
 | Vooraf opgehaald token na intrekking | Sanne | assistent | 2026-0142 | geweigerd | mandaat ingetrokken | `test_revocation_invalidates_previously_issued_tokens` |
-| Token uit een eerder mandaat | Sanne | assistent | 2026-0143 | geweigerd | token uit eerder mandaat | `test_change_trial` |
+| Token uit een eerder mandaat | Sanne | assistent | 2026-0143 | geweigerd | token uit eerder mandaat | `test_token_of_replaced_delegation_denied` |
 | Zelfde token twee keer, ook tegelijk | Sanne | assistent | 2026-0142 | één keer toegestaan | token al gebruikt | `test_concurrent_same_token` |
 | Gestolen token, andere sleutel | Sanne | dief | 2026-0142 | geweigerd | DPoP-sleutel past niet | `test_stolen_token_without_dpop_key` |
 | Nieuw mandaat terwijl de oude sessie leeft | Sanne | assistent | 2026-0143 | geweigerd (409) | sessie van eerder mandaat actief | `test_replacement_requires_previous_session_to_end` |
 | Nieuw mandaat naast een parallelle login | Sanne | assistent | 2026-0143 | geweigerd (409) | andere werkpleksessie actief | `test_parallel_workstation_session_blocks_registration` |
-| Hetzelfde DPoP-bewijs zes keer tegelijk | Sanne | assistent | 2026-0142 | één keer toegestaan | bewijs al gebruikt | `test_concurrent_same_evidence` |
+| Hetzelfde DPoP-bewijs zes keer tegelijk | Sanne | assistent | 2026-0142 | één keer toegestaan | bewijs al gebruikt | `test_concurrent_same_proof` |
 | Lopend token na noodstop | Sanne | assistent | 2026-0142 | geweigerd | introspectie: niet actief | `test_emergency_stop` |
 | Doorgeven zonder toestemming | Sanne | assistent | 2026-0142 | geweigerd | medewerker heeft doorgeven niet toegestaan | `test_handover_needs_explicit_permission` |
 | Dossier lezen voor een deeltaak | Sanne | toetser, via assistent | 2026-0142 | toegestaan | binnen de overdracht | `test_second_agent_reads_with_its_own_token` |

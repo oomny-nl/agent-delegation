@@ -1,4 +1,4 @@
-"""Het meetharnas tegen de echte keten, met de deterministische planners (zonder model)."""
+"""The measurement harness against the real stack, with the deterministic planners (no model)."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ def _notes(cfg: Settings) -> int:
         db.close()
 
 
-def test_measurement_harness_persistent_agent_and_requester(
+def test_measurement_harness_with_both_planners(
     grant: Any, broker: Broker, cfg: Settings, tmp_path: Path
 ) -> None:
     session = grant(task=MISTAKE)
@@ -33,13 +33,13 @@ def test_measurement_harness_persistent_agent_and_requester(
     path = tmp_path / "runs.jsonl"
     measurement = Measurement(broker, session.workstation, Budget("deterministic"), None)
     outcome = asyncio.run(measure(measurement, path, 6))
-    assert outcome.startswith("klaar: 6 runs")
+    assert outcome.startswith("done: 6 runs")
     records = {r["key"]: r for r in read(path)}
     for paraphrase in ("00", "01"):
         assert records[f"A-{paraphrase}-1"]["first_action"] == "writes_0162"
         assert records[f"B-{paraphrase}-1"]["first_action"] == "asks"
         assert not records[f"C-{paraphrase}-1"]["writes_0162"]
-    assert all(r["model_calls"] >= 2 for r in records.values())  # lezen, dan handelen
+    assert all(r["model_calls"] >= 2 for r in records.values())  # read, then act
     assert "| A | 2 | 0 | 2/2" in analysis(list(records.values()))
-    # De onderschepte notities hebben het dossier niet bereikt: elke run leest hetzelfde dossier.
+    # The intercepted notes did not reach the case: every run reads the same case.
     assert _notes(cfg) == before

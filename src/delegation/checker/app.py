@@ -1,8 +1,8 @@
-"""A2A-server van de beleidstoetser, achter dezelfde tokencontrole als de dossier-API.
+"""A2A server of the policy checker, behind the same token check as the case API.
 
-De Agent Card is openbaar. Elk ander verzoek vraagt een token van 60 seconden met de beleidstoetser
-als enige ontvanger (`aud`), de assistent als actor (`act`), de scope `policy:check` en een
-DPoP-bewijs voor precies deze URL. Token en bewijs zijn eenmalig.
+The Agent Card is public. Every other request needs a 60-second token with the policy checker as
+its only receiver (`aud`), the assistant as actor (`act`), the scope `policy:check` and a DPoP proof
+for exactly this URL. Token and proof are single use.
 """
 
 from __future__ import annotations
@@ -38,13 +38,13 @@ log = logging.getLogger("policy-checker")
 
 
 class CheckerGateway:
-    """ASGI-middleware voor het A2A-endpoint.
+    """ASGI middleware for the A2A endpoint.
 
     Args:
-        app: De A2A-app.
-        check: Tokencontrole met de beleidstoetser als ontvanger.
-        storage: Eenmaligheid van tokens en DPoP-bewijzen.
-        url: Canonieke URL van het endpoint; het DPoP-bewijs moet daarvoor gemaakt zijn.
+        app: The A2A app.
+        check: Token check with the policy checker as receiver.
+        storage: Single use of tokens and DPoP proofs.
+        url: Canonical URL of the endpoint; the DPoP proof must be made for it.
     """
 
     def __init__(self, app: ASGIApp, check: TokenCheck, storage: Storage, url: str) -> None:
@@ -54,32 +54,35 @@ class CheckerGateway:
         self.url = url
 
     def _verify(self, scope: Scope) -> dict[str, Any]:
-        head = headers(scope["headers"])
+        header = headers(scope["headers"])
         checked = self.check.agent_token(
-            head.get("authorization", ""), head.get("dpop"), scope["method"], self.url
+            header.get("authorization", ""), header.get("dpop"), scope["method"], self.url
         )
-        evidence, claims = checked.evidence, checked.claims
-        if evidence is None or not self.storage.dpop_evidence_single_use(
-            evidence.jkt, evidence.jti, evidence.iat + 120
+        proof, claims = checked.proof, checked.claims
+        if proof is None or not self.storage.reserve_dpop_proof(
+            proof.jkt, proof.jti, proof.iat + 120
         ):
-            raise TokenError("DPoP-bewijs is al eerder gebruikt", code="invalid_dpop_proof")
+            raise TokenError("DPoP proof was already used", code="invalid_dpop_proof")
         if CHECK_SCOPE not in checked.scopes:
             raise TokenError(
-                f"scope {CHECK_SCOPE} vereist", code="insufficient_scope", status=403, claims=claims
+                f"scope {CHECK_SCOPE} required",
+                code="insufficient_scope",
+                status=403,
+                claims=claims,
             )
-        if not self.storage.token_single_use(claims):
-            raise TokenError("token is al eerder gebruikt", claims=claims)
+        if not self.storage.reserve_token(claims):
+            raise TokenError("token was already used", claims=claims)
         return claims
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Verwerk een ASGI-verzoek; alleen kaart en health gaan zonder token door."""
+        """Handle an ASGI request; only the card and the health check pass without a token."""
         if scope["type"] != "http" or scope["path"] != urlsplit(self.url).path:
             await self.app(scope, receive, send)
             return
         try:
             claims = await anyio.to_thread.run_sync(self._verify, scope)
         except TokenError as error:
-            log.warning("geweigerd: %s (agent %s)", error.reason, actor(error.claims))
+            log.warning("denied: %s (agent %s)", error.reason, actor(error.claims))
             required = CHECK_SCOPE if error.code == "insufficient_scope" else None
             reply = JSONResponse(
                 {"error": error.code, "error_description": error.reason},
@@ -88,16 +91,16 @@ class CheckerGateway:
             )
             await reply(scope, receive, send)
             return
-        log.info("aangenomen: agent %s, token %s", actor(claims), claims["jti"])
+        log.info("accepted: agent %s, token %s", actor(claims), claims["jti"])
         scope.setdefault("state", {})["agent_claims"] = claims
         await self.app(scope, receive, send)
 
 
 class ClaimsContext(DefaultServerCallContextBuilder):
-    """Geeft de gecontroleerde claims door aan de agent, en de tokens uit de headers niet."""
+    """Passes the checked claims to the agent, but not the tokens from the headers."""
 
     def build(self, request: Request) -> ServerCallContext:
-        """Bouw de A2A-context uit een verzoek dat de poort al heeft gecontroleerd."""
+        """Build the A2A context from a request the gateway has already checked."""
         context = super().build(request)
         for name in ("authorization", "dpop"):
             context.state["headers"].pop(name, None)
@@ -112,7 +115,7 @@ async def _health(_: Request) -> Response:
 def create_app(
     cfg: Settings, executor: AgentExecutor, check: TokenCheck, storage: Storage
 ) -> CheckerGateway:
-    """De volledige ASGI-app: Agent Card en A2A-endpoint achter de poort."""
+    """The full ASGI app: Agent Card and A2A endpoint behind the gateway."""
     card = agent_card(cfg)
     handler = DefaultRequestHandler(
         executor, InMemoryTaskStore(), card, validate_required_extensions=True
@@ -127,9 +130,9 @@ def create_app(
 
 
 def main() -> None:
-    """Start de beleidstoetser (in de container op poort 8001)."""
+    """Start the policy checker (in the container on port 8001)."""
     logging.basicConfig(level=logging.INFO, format="%(name)s %(message)s")
-    # De SDK logt de hele kaart en httpx2 elk verzoek; dat is hier alleen ruis.
+    # The SDK logs the whole card and httpx2 every request; that is only noise here.
     logging.getLogger("httpx2").setLevel(logging.WARNING)
     cfg = Settings.from_environment()
     lab_secrets = LabSecrets(cfg.lab_secrets_dir)

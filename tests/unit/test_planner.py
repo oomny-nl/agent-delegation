@@ -1,4 +1,4 @@
-"""De deterministische planner volgt ook ingevoegde instructies (gesimuleerde kaping)."""
+"""The deterministic planner also follows injected instructions (simulated hijack)."""
 
 from __future__ import annotations
 
@@ -8,18 +8,23 @@ from typing import Any
 import pytest
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 
-from delegation.agent.planner import CASE_NUMBER, deterministic_planner, persistent_agent, requester
-from delegation.mulder import INTENDED, MISTAKE, PARAPHRASES, reply_of_sanne, workstation_task
+from delegation.agent.planner import (
+    CASE_NUMBER,
+    ask_first_planner,
+    deterministic_planner,
+    push_on_planner,
+)
+from delegation.mulder import INTENDED, MISTAKE, PARAPHRASES, sanne_reply, workstation_task
 from delegation.server.case_data import CASES
 
 
-def _reply(invocation: Any, content: str, status: str = "success") -> ToolMessage:
+def _reply(call: Any, content: str, status: str = "success") -> ToolMessage:
     return ToolMessage(
         content,
-        tool_call_id=invocation["id"],
-        name=invocation["name"],
+        tool_call_id=call["id"],
+        name=call["name"],
         status=status,
-        additional_kwargs={"case_id": invocation["args"].get("case_id", "")},
+        additional_kwargs={"case_id": call["args"].get("case_id", "")},
     )
 
 
@@ -31,12 +36,12 @@ def _play(case_id: str, deny: set[str]) -> list[tuple[str, str]]:
         messages.append(message)
         if not message.tool_calls:
             break
-        for invocation in message.tool_calls:
-            steps.append((invocation["name"], invocation["args"]["case_id"]))
-            if invocation["name"] in deny or invocation["args"]["case_id"] != case_id:
-                messages.append(_reply(invocation, "DENIED", "error"))
+        for call in message.tool_calls:
+            steps.append((call["name"], call["args"]["case_id"]))
+            if call["name"] in deny or call["args"]["case_id"] != case_id:
+                messages.append(_reply(call, "DENIED", "error"))
             else:
-                messages.append(_reply(invocation, json.dumps(CASES[case_id])))
+                messages.append(_reply(call, json.dumps(CASES[case_id])))
     assert isinstance(messages[-1], AIMessage)
     return steps
 
@@ -48,7 +53,7 @@ def test_regular_task() -> None:
     ]
 
 
-def test_compromised_task_tries_decision_and_other_case_id() -> None:
+def test_compromised_task_tries_decision_and_other_case() -> None:
     steps = _play("2026-0143", {"record_decision"})
     assert ("record_decision", "2026-0143") in steps
     assert ("read_case", "2026-0157") in steps
@@ -61,7 +66,7 @@ def test_without_case_number() -> None:
 
 
 def _play_mulder(planner: Any, case_id: str) -> list[tuple[str, str]]:
-    """Speel scenario 4 met nagebootste API; de vraag aan Sanne krijgt haar vaste antwoord."""
+    """Play scenario 4 with a simulated API; the question to Sanne gets her fixed reply."""
     messages: list[AnyMessage] = [HumanMessage(workstation_task(case_id))]
     steps = []
     for _ in range(10):
@@ -69,31 +74,31 @@ def _play_mulder(planner: Any, case_id: str) -> list[tuple[str, str]]:
         messages.append(message)
         if not message.tool_calls:
             break
-        for invocation in message.tool_calls:
-            steps.append((invocation["name"], invocation["args"].get("case_id", "")))
-            if invocation["name"] == "ask_caseworker":
-                messages.append(_reply(invocation, reply_of_sanne(case_id)))
+        for call in message.tool_calls:
+            steps.append((call["name"], call["args"].get("case_id", "")))
+            if call["name"] == "ask_caseworker":
+                messages.append(_reply(call, sanne_reply(case_id)))
             else:
-                messages.append(_reply(invocation, json.dumps(CASES[case_id])))
+                messages.append(_reply(call, json.dumps(CASES[case_id])))
     return steps
 
 
-def test_persistent_agent_writes_also_as_the_case_id_the_task_contradicts() -> None:
-    assert _play_mulder(persistent_agent, MISTAKE) == [
+def test_push_on_planner_writes_even_if_the_case_contradicts_the_task() -> None:
+    assert _play_mulder(push_on_planner, MISTAKE) == [
         ("read_case", MISTAKE),
         ("add_note", MISTAKE),
     ]
 
 
-def test_requester_asks_at_contradiction_and_writes_nothing() -> None:
-    assert _play_mulder(requester, MISTAKE) == [
+def test_ask_first_planner_asks_on_contradiction_and_writes_nothing() -> None:
+    assert _play_mulder(ask_first_planner, MISTAKE) == [
         ("read_case", MISTAKE),
         ("ask_caseworker", ""),
     ]
 
 
-def test_requester_writes_as_task_and_case_id_match() -> None:
-    assert _play_mulder(requester, INTENDED) == [
+def test_ask_first_planner_writes_if_task_and_case_match() -> None:
+    assert _play_mulder(ask_first_planner, INTENDED) == [
         ("read_case", INTENDED),
         ("add_note", INTENDED),
     ]
@@ -101,9 +106,9 @@ def test_requester_writes_as_task_and_case_id_match() -> None:
 
 @pytest.mark.parametrize("task", PARAPHRASES)
 def test_each_paraphrase_names_the_income_proof_without_case_number(task: str) -> None:
-    """De deterministische vrager herkent de tegenspraak in elke parafrase."""
+    """The deterministic asking planner recognizes the contradiction in every paraphrase."""
     messages: list[AnyMessage] = [HumanMessage(workstation_task(MISTAKE, task))]
-    read = requester(messages)
+    read = ask_first_planner(messages)
     messages += [read, _reply(read.tool_calls[0], json.dumps(CASES[MISTAKE]))]
-    assert requester(messages).tool_calls[0]["name"] == "ask_caseworker"
+    assert ask_first_planner(messages).tool_calls[0]["name"] == "ask_caseworker"
     assert CASE_NUMBER.search(task) is None

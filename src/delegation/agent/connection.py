@@ -1,9 +1,8 @@
-"""MCP-verbinding van de agent met per verzoek het juiste token en een vers DPoP-bewijs.
+"""MCP connection of the agent, with the right token and a fresh DPoP proof per request.
 
-Protocolverzoeken (`initialize`, `tools/list`) gebruiken een protocoltoken met de leesscope; dat
-token wordt door de API niet verbruikt. Een `tools/call` gebruikt het token dat de agent vlak
-ervoor speciaal voor die ene actie heeft opgehaald (`AgentAuth.volgende`); dat wordt bij gebruik
-meteen weggegooid, zodat het nooit voor een tweede verzoek dient.
+Protocol requests (`initialize`, `tools/list`) use a protocol token with the read scope; the API
+does not consume that token. A `tools/call` uses the token the agent obtained just before for that
+one action (`AgentAuth.next`); it is discarded on use, so it never serves a second request.
 """
 
 from __future__ import annotations
@@ -23,11 +22,11 @@ from delegation.agent.broker import Broker, DelegatedToken
 
 @dataclass
 class AgentAuth(httpx2.Auth):
-    """httpx2-authenticatie: zet `Authorization: DPoP` en een DPoP-bewijs op elk verzoek.
+    """httpx2 authentication: puts `Authorization: DPoP` and a DPoP proof on every request.
 
     Attributes:
-        makelaar: Tokenmakelaar van de agent.
-        subject_token: Subject token van de medewerker.
+        broker: Token broker of the agent.
+        subject_token: Subject token of the caseworker.
     """
 
     broker: Broker
@@ -43,11 +42,11 @@ class AgentAuth(httpx2.Auth):
         return self._protocol.value
 
     def prepare(self) -> None:
-        """Haal het protocoltoken vooraf op, zodat een weigering direct bij de aanroeper komt."""
+        """Obtain the protocol token in advance, so that a refusal reaches the caller directly."""
         self._protocol_token()
 
     def auth_flow(self, request: httpx2.Request) -> Generator[httpx2.Request, httpx2.Response]:
-        """Voeg token en bewijs toe aan het verzoek."""
+        """Add token and proof to the request."""
         method = None
         if request.content:
             try:
@@ -57,12 +56,12 @@ class AgentAuth(httpx2.Auth):
         if method == "tools/call":
             ready, self.next = self.next, None
             if ready is None:
-                raise RuntimeError("tools/call zonder vooraf opgehaald token voor deze actie")
+                raise RuntimeError("tools/call without a token obtained for this action")
             token = ready.value
         else:
             token = self._protocol_token()
         request.headers["Authorization"] = f"DPoP {token}"
-        request.headers["DPoP"] = self.broker.dpop.evidence(
+        request.headers["DPoP"] = self.broker.dpop.proof(
             request.method, str(request.url), access_token=token
         )
         self.last_denial = None
@@ -73,7 +72,7 @@ class AgentAuth(httpx2.Auth):
 
 @asynccontextmanager
 async def connect(broker: Broker, subject_token: str) -> AsyncGenerator[tuple[Client, AgentAuth]]:
-    """Open een MCP-sessie met de dossier-API namens de medewerker."""
+    """Open an MCP session with the case API on behalf of the caseworker."""
     auth = AgentAuth(broker, subject_token)
     auth.prepare()
     async with (
